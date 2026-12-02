@@ -1,6 +1,18 @@
 # HydroPulse AI
 
-HydroPulse AI is a hydration tracking application with a Streamlit dashboard, a FastAPI backend, and an installable mobile-friendly offline logger. Intake is stored in SQLite in milliliters; users can set personal goals, view progress, and choose their preferred display unit and time zone.
+HydroPulse AI is a hydration tracking application with a Streamlit dashboard, a FastAPI backend, and an installable mobile-friendly offline logger. Intake is stored in SQLite in milliliters. Users can set personal goals, view progress, and choose their preferred display unit and time zone.
+
+## Table of Contents
+
+- [Features](#features)
+- [Quick Start](#quick-start)
+  - [Run with Docker Compose](#run-with-docker-compose)
+  - [Run locally](#run-locally)
+- [Configuration](#configuration)
+- [Offline Logger and Notifications](#offline-logger-and-notifications)
+- [API](#api)
+- [Tests](#tests)
+- [Project Layout](#project-layout)
 
 ## Features
 
@@ -15,29 +27,44 @@ HydroPulse AI is a hydration tracking application with a Streamlit dashboard, a 
 - Browser hydration notifications while the app is open and visible
 - Authenticated API endpoints and interactive API documentation
 
-The health import uses CSV files; it does not connect directly to Apple or Google accounts. Browser notifications require permission and do not run in the background.
+> **Note:** Health import uses CSV files and does not connect directly to Apple or Google accounts. Browser notifications require permission and do not run in the background.
 
-## Run with Docker Compose
+## Quick Start
 
-Install and start Docker Desktop first, then open a terminal in the project directory:
+Once the application is running, open:
+
+| Service | URL |
+| --- | --- |
+| Dashboard | <http://localhost:8501> |
+| Mobile logger | <http://localhost:8000/mobile/> |
+| API documentation | <http://localhost:8000/docs> |
+| API health check | <http://localhost:8000/health> |
+
+### Run with Docker Compose
+
+Install and start Docker Desktop first, then open a terminal in the project directory.
+
+Windows (PowerShell):
 
 ```powershell
 Copy-Item .env.example .env
 docker compose up --build
 ```
 
-Open:
+macOS / Linux:
 
-- Dashboard: <http://localhost:8501>
-- Mobile logger: <http://localhost:8000/mobile/>
-- API documentation: <http://localhost:8000/docs>
-- API health check: <http://localhost:8000/health>
+```bash
+cp .env.example .env
+docker compose up --build
+```
 
-Stop the containers with `Ctrl+C`, or run `docker compose down` in another terminal. Docker Compose requires the Docker engine to be running; if Docker is unavailable, use the local Python setup below.
+Stop the containers with `Ctrl+C`, or run `docker compose down` in another terminal. Docker Compose requires the Docker engine to be running; if it is unavailable, use the local Python setup below.
 
-## Run locally on Windows
+### Run locally
 
-Python 3.12 is recommended. From the project directory, create and activate a virtual environment and install the dependencies:
+Python 3.12 is recommended. From the project directory, create and activate a virtual environment and install the dependencies.
+
+Windows (PowerShell):
 
 ```powershell
 py -3.12 -m venv .venv
@@ -46,9 +73,18 @@ python -m pip install -r requirements.txt
 Copy-Item .env.example .env
 ```
 
+macOS / Linux:
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+cp .env.example .env
+```
+
 Set a stable session-signing secret in `.env`. Generate a value with:
 
-```powershell
+```bash
 python -c "import secrets; print(secrets.token_urlsafe(48))"
 ```
 
@@ -56,17 +92,17 @@ Add the generated value to `.env` as `SESSION_SECRET=<generated-value>`. Keep `.
 
 Start the API and dashboard in separate terminals, with the virtual environment activated in each:
 
-```powershell
+```bash
 python -m uvicorn src.api:app --host 127.0.0.1 --port 8000
 ```
 
-```powershell
+```bash
 python -m streamlit run src/dashboard.py --server.address 127.0.0.1 --server.port 8501
 ```
 
-Use the same URLs listed in the Docker section. Keep the API running to use the mobile logger.
+Use the URLs listed above. Keep the API running to use the mobile logger.
 
-## Optional configuration
+## Configuration
 
 The application reads configuration from `.env`:
 
@@ -81,15 +117,32 @@ The application reads configuration from `.env`:
 | `SMTP_USE_TLS` | Whether to use TLS for SMTP |
 | `PUBLIC_API_BASE_URL` | Public API base URL used by the dashboard's mobile-app link |
 
-AI coaching attempts to use the configured Ollama model and falls back to built-in guidance if Ollama is unavailable. To enable Ollama locally, install and start Ollama, then download the configured model (for example, `ollama pull qwen2.5:1.5b`).
+### AI coaching
 
-Email reminders require a valid SMTP configuration and an email address on the user profile. Do not commit credentials or expose the development server publicly. For deployment, configure HTTPS, a strong session secret, and production-appropriate network and database settings.
+AI coaching attempts to use the configured Ollama model and falls back to built-in guidance if Ollama is unavailable. To enable it locally, install and start Ollama, then download the configured model:
 
-## Offline logger and notifications
+```bash
+ollama pull qwen2.5:1.5b
+```
 
-Open the mobile logger once while online so the browser can cache the app shell and register its service worker. Sign in while online at least once; queued drinks are saved in that browser's local storage and sync when the API is reachable again. Keep the page open and visible to receive browser reminders. Grant notification permission for the site in the browser. Background push notifications are not implemented.
+### Email reminders
 
-For browser notifications and PWA installation, use `localhost` during development or serve the application over HTTPS. Browsers may block notifications until permission is explicitly granted.
+Email reminders require a valid SMTP configuration and an email address on the user profile.
+
+### Security notes
+
+- Do not commit credentials.
+- Do not expose the development server publicly.
+- For deployment, configure HTTPS, a strong session secret, and production-appropriate network and database settings.
+
+## Offline Logger and Notifications
+
+1. Open the mobile logger once while online so the browser can cache the app shell and register its service worker.
+2. Sign in while online at least once. Queued drinks are saved in that browser's local storage and sync when the API is reachable again.
+3. Keep the page open and visible to receive browser reminders.
+4. Grant notification permission for the site in the browser.
+
+Background push notifications are not implemented. For browser notifications and PWA installation, use `localhost` during development or serve the application over HTTPS.
 
 ## API
 
@@ -99,11 +152,11 @@ The API documentation is available at <http://localhost:8000/docs> when the API 
 
 Install the project dependencies, then run:
 
-```powershell
+```bash
 python -m pytest -q
 ```
 
-## Project layout
+## Project Layout
 
 ```text
 src/                 Streamlit dashboard, FastAPI API, database, and coaching logic
