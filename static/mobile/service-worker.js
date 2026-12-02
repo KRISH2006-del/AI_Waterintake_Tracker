@@ -1,11 +1,11 @@
-const CACHE_NAME = "hydropulse-mobile-v5";
+const CACHE_NAME = "hydropulse-mobile-v6";
 const APP_SHELL = [
-  "./?v=5",
-  "./index.html?v=5",
-  "./app.js?v=5",
-  "./app.css?v=5",
-  "./manifest.json?v=5",
-  "./icon.svg?v=5",
+  "./?v=6",
+  "./index.html?v=6",
+  "./app.js?v=6",
+  "./app.css?v=6",
+  "./manifest.json?v=6",
+  "./icon.svg?v=6",
 ];
 
 self.addEventListener("install", (event) => {
@@ -49,7 +49,7 @@ self.addEventListener("fetch", (event) => {
         return response;
       } catch (error) {
         if (event.request.mode === "navigate") {
-          const appShell = await caches.match("./index.html?v=5");
+          const appShell = await caches.match("./index.html?v=6");
           if (appShell) return appShell;
         }
         throw error;

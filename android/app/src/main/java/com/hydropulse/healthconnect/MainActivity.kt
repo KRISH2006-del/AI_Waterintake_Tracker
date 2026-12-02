@@ -64,9 +64,17 @@ class MainActivity : ComponentActivity() {
         )
         content.addView(
             TextView(this).apply {
-                text = "Read hydration entries from Health Connect and import them into your HydroPulse account. This app only requests permission to read hydration data."
+                text = "Import hydration entries from Health Connect into HydroPulse. For Samsung Health, first enable hydration sharing with Health Connect if your device and app version offer it. This app only requests permission to read hydration data."
                 textSize = 16f
                 setPadding(0, dp(12), 0, dp(16))
+            },
+            matchWidth(),
+        )
+        content.addView(
+            TextView(this).apply {
+                text = "Samsung Health setup\n1. In Samsung Health settings, connect Health Connect and enable water or hydration sharing if available.\n2. Sign in, then tap Sync hydration from Health Connect and grant read access.\n\nHydroPulse imports all hydration records available in Health Connect, not only Samsung Health records. Samsung Health entries are labeled in your history when the source is identified. Sync is manual and import-only; HydroPulse does not write records back."
+                textSize = 14f
+                setPadding(0, 0, 0, dp(16))
             },
             matchWidth(),
         )

@@ -43,7 +43,7 @@ def test_offline_log_sync_is_idempotent_and_mobile_shell_is_served(api_client):
     assert first.json()["entry_id"] == second.json()["entry_id"]
     assert history.json()["count"] == 1
     assert mobile.status_code == 200
-    assert "Offline drink logger" in mobile.text
+    assert "Stay on top of hydration." in mobile.text
 
 
 def test_mobile_login_sets_local_timezone_for_offline_sync(api_client):
@@ -126,6 +126,7 @@ def test_health_connect_import_uses_source_record_id_for_deduplication(api_clien
         "beverage_type": "Water",
         "timestamp": "2026-12-01T10:00:00+00:00",
         "client_entry_id": "hc:stable-source-record-1",
+        "notes": "Imported from Samsung Health via Health Connect",
     }
 
     imported = api_client.post(
@@ -148,6 +149,7 @@ def test_health_connect_import_uses_source_record_id_for_deduplication(api_clien
     assert repeated.json()["imported"] == 0
     assert repeated.json()["skipped"] == 1
     assert history.json()["count"] == 1
+    assert history.json()["history"][0]["notes"] == entry["notes"]
 
 
 def test_history_search_returns_notes_and_filters(api_client):

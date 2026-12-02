@@ -14,6 +14,7 @@ data class HydrationImportRecord(
     val intakeMl: Int,
     val timestamp: String,
     val clientEntryId: String,
+    val notes: String? = null,
 )
 
 data class HealthConnectImportResult(
@@ -43,13 +44,19 @@ class HealthConnectSync(
             response.records.forEach { record ->
                 val intakeMl = record.volume.inMilliliters.roundToInt()
                 if (intakeMl > 0) {
+                    val sourcePackage = record.metadata.dataOrigin.packageName
                     entries += HydrationImportRecord(
                         intakeMl = intakeMl,
                         timestamp = record.endTime.toString(),
                         clientEntryId = stableEntryId(
-                            record.metadata.dataOrigin.packageName,
+                            sourcePackage,
                             record.metadata.id,
                         ),
+                        notes = if (sourcePackage == SAMSUNG_HEALTH_PACKAGE) {
+                            "Imported from Samsung Health via Health Connect"
+                        } else {
+                            null
+                        },
                     )
                 }
             }
@@ -69,6 +76,8 @@ class HealthConnectSync(
     }
 
     companion object {
+        private const val SAMSUNG_HEALTH_PACKAGE = "com.sec.android.app.shealth"
+
         val readPermissions: Set<String> = setOf(
             HealthPermission.getReadPermission(HydrationRecord::class),
         )

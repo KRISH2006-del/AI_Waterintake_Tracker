@@ -111,76 +111,137 @@ if st.session_state.pop("clear_today_entry_notes", False):
 
 # --- AUTHENTICATION SCREEN ---
 if not st.session_state.authenticated:
-    st.title(APP_NAME)
-    st.caption("Intelligent Hydration Tracking and Wellness Analytics")
-    st.write("Sign in to your account or register to manage your personal hydration goals and automated email reminders.")
+    form_col, intro_col = st.columns(
+        [1, 1.05],
+        gap="large",
+        vertical_alignment="center",
+    )
 
-    login_tab, register_tab = st.tabs(["Sign In", "Create Account"])
+    with form_col:
+        with st.container(border=True):
+            st.subheader("Welcome back")
+            st.caption("Sign in or create an account to continue.")
+            login_tab, register_tab = st.tabs(["Sign in", "Create account"])
 
-    with login_tab:
-        st.subheader("Account Sign In")
-        with st.form("login_form"):
-            login_user = st.text_input("Username").strip()
-            login_pwd = st.text_input("Password", type="password")
-            submitted_login =             st.form_submit_button("Sign In", width="stretch")
-
-            if submitted_login:
-                if not login_user or not login_pwd:
-                    st.error("Both username and password are required.")
-                else:
-                    if authenticate_user(login_user, login_pwd):
-                        st.session_state.authenticated = True
-                        st.session_state.current_user = login_user
-                        st.session_state.latest_analysis = None
-                        st.success(f"Authenticated as {login_user}.")
-                        st.rerun()
-                    else:
-                        st.error("Invalid credentials. Please verify username and password.")
-
-    with register_tab:
-        st.subheader("Register New Account")
-        with st.form("register_form"):
-            reg_user = st.text_input("Choose Username").strip()
-            reg_email = st.text_input("Email Address (for automated reminders)").strip()
-            reg_pwd = st.text_input("Choose Password (minimum 4 characters)", type="password")
-            
-            st.markdown("**Personal Baseline (Optional)**")
-            r_col1, r_col2 = st.columns(2)
-            with r_col1:
-                reg_weight = st.number_input("Weight (kg)", min_value=30.0, max_value=200.0, value=70.0, step=1.0)
-            with r_col2:
-                reg_activity = st.selectbox("Activity Level", ["Sedentary", "Moderate", "Active", "Very Active"], index=1)
-
-            activity_boost = {"Sedentary": 0, "Moderate": 250, "Active": 500, "Very Active": 800}
-            recommended_target = int(reg_weight * 35 + activity_boost.get(reg_activity, 0))
-            reg_goal = st.number_input("Target Daily Intake (ml)", min_value=500, max_value=8000, value=recommended_target, step=100)
-
-            submitted_reg =             st.form_submit_button("Create Account", width="stretch")
-            if submitted_reg:
-                if not reg_user or not reg_pwd:
-                    st.error("Username and password are required.")
-                elif len(reg_pwd) < 4:
-                    st.error("Password must be at least 4 characters long.")
-                elif reg_email and not is_valid_email(reg_email):
-                    st.error("Please enter a valid email address.")
-                else:
-                    success, msg = register_user(
-                        username=reg_user,
-                        password=reg_pwd,
-                        email=reg_email,
-                        daily_goal_ml=reg_goal,
-                        weight_kg=reg_weight,
-                        activity_level=reg_activity,
-                        timezone_name=getattr(st.context, "timezone", None),
+            with login_tab:
+                st.markdown("#### Sign in to HydroPulse")
+                with st.form("login_form"):
+                    login_user = st.text_input("Username").strip()
+                    login_pwd = st.text_input("Password", type="password")
+                    submitted_login = st.form_submit_button(
+                        "Sign in",
+                        type="primary",
+                        width="stretch",
                     )
-                    if success:
-                        st.session_state.authenticated = True
-                        st.session_state.current_user = reg_user
-                        st.session_state.latest_analysis = None
-                        st.success("Account created successfully.")
-                        st.rerun()
-                    else:
-                        st.error(msg)
+
+                    if submitted_login:
+                        if not login_user or not login_pwd:
+                            st.error("Both username and password are required.")
+                        elif authenticate_user(login_user, login_pwd):
+                            st.session_state.authenticated = True
+                            st.session_state.current_user = login_user
+                            st.session_state.latest_analysis = None
+                            st.success(f"Authenticated as {login_user}.")
+                            st.rerun()
+                        else:
+                            st.error(
+                                "Invalid credentials. Please verify username and password."
+                            )
+
+            with register_tab:
+                st.markdown("#### Create your account")
+                with st.form("register_form"):
+                    reg_user = st.text_input("Choose a username").strip()
+                    reg_email = st.text_input(
+                        "Email address for reminders"
+                    ).strip()
+                    reg_pwd = st.text_input(
+                        "Choose a password (minimum 4 characters)",
+                        type="password",
+                    )
+
+                    st.markdown("**Personal baseline (optional)**")
+                    r_col1, r_col2 = st.columns(2)
+                    with r_col1:
+                        reg_weight = st.number_input(
+                            "Weight (kg)",
+                            min_value=30.0,
+                            max_value=200.0,
+                            value=70.0,
+                            step=1.0,
+                        )
+                    with r_col2:
+                        reg_activity = st.selectbox(
+                            "Activity level",
+                            ["Sedentary", "Moderate", "Active", "Very Active"],
+                            index=1,
+                        )
+
+                    activity_boost = {
+                        "Sedentary": 0,
+                        "Moderate": 250,
+                        "Active": 500,
+                        "Very Active": 800,
+                    }
+                    recommended_target = int(
+                        reg_weight * 35 + activity_boost.get(reg_activity, 0)
+                    )
+                    reg_goal = st.number_input(
+                        "Daily intake target (ml)",
+                        min_value=500,
+                        max_value=8000,
+                        value=recommended_target,
+                        step=100,
+                    )
+
+                    submitted_reg = st.form_submit_button(
+                        "Create account",
+                        type="primary",
+                        width="stretch",
+                    )
+                    if submitted_reg:
+                        if not reg_user or not reg_pwd:
+                            st.error("Username and password are required.")
+                        elif len(reg_pwd) < 4:
+                            st.error("Password must be at least 4 characters long.")
+                        elif reg_email and not is_valid_email(reg_email):
+                            st.error("Please enter a valid email address.")
+                        else:
+                            success, msg = register_user(
+                                username=reg_user,
+                                password=reg_pwd,
+                                email=reg_email,
+                                daily_goal_ml=reg_goal,
+                                weight_kg=reg_weight,
+                                activity_level=reg_activity,
+                                timezone_name=getattr(st.context, "timezone", None),
+                            )
+                            if success:
+                                st.session_state.authenticated = True
+                                st.session_state.current_user = reg_user
+                                st.session_state.latest_analysis = None
+                                st.success("Account created successfully.")
+                                st.rerun()
+                            else:
+                                st.error(msg)
+
+    with intro_col:
+        st.badge("HydroPulse AI", icon=":material/water_drop:", color="blue")
+        st.title("Hydration that fits your day.")
+        st.write(
+            "Build a steady routine with a clear view of your drinks, personal goals, "
+            "and progress over time."
+        )
+        with st.container(border=True):
+            st.markdown("#### A calmer way to stay on track")
+            st.caption(
+                "Log a drink in seconds, see how you are pacing, and find your own "
+                "patterns without the clutter."
+            )
+        with st.container(horizontal=True):
+            st.badge("Daily progress", icon=":material/monitoring:", color="blue")
+            st.badge("Personal goals", icon=":material/track_changes:", color="green")
+            st.badge("Gentle reminders", icon=":material/notifications:", color="orange")
     st.stop()
 
 # --- AUTHENTICATED WORKSPACE ---
@@ -196,9 +257,9 @@ if appearance["theme"] == "dark":
             "#ffffff", "#ffffff", "#ffffff", "#ffff00"
         )
     else:
-        page_background, panel_background = "#0b1320", "#152033"
+        page_background, panel_background = "#0d191b", "#142629"
         text_color, muted_color, border_color, accent_color = (
-            "#e6edf7", "#b2c0d0", "#516579", "#56c7e8"
+            "#e4f0ed", "#a8c0bb", "#294247", "#5eead4"
         )
 else:
     if appearance["high_contrast"]:
@@ -207,9 +268,9 @@ else:
             "#111111", "#222222", "#111111", "#004f8f"
         )
     else:
-        page_background, panel_background = "#f3f7f8", "#ffffff"
+        page_background, panel_background = "#f4f8f6", "#ffffff"
         text_color, muted_color, border_color, accent_color = (
-            "#172b35", "#526771", "#d5e0e4", "#0b5f75"
+            "#172b2a", "#5b706b", "#d5e4de", "#0f766e"
         )
 
 base_font_size = "112.5%" if appearance["larger_text"] else "100%"
@@ -223,10 +284,12 @@ st.html(
         background-color: {page_background} !important;
         color: {text_color} !important;
       }}
-      .stApp :is(p, h1, h2, h3, h4, h5, h6, label, li, small, strong, em, span) {{
+      .stApp :is(p, h1, h2, h3, h4, h5, h6, label, li, small, strong, em) {{
         color: {text_color};
       }}
-      .stApp a, .stApp a:visited {{ color: {accent_color}; }}
+      .stApp a:not([role="button"]), .stApp a:not([role="button"]):visited {{
+        color: {accent_color};
+      }}
       .stApp :is([data-testid="stCaptionContainer"], [data-testid="stWidgetLabel"]) {{
         color: {muted_color};
       }}
@@ -241,13 +304,28 @@ st.html(
         border-color: {border_color};
         border-width: {control_border_width};
       }}
-      .stApp button[kind="primary"] {{
+      .stApp :is(button, [role="button"], [role="radio"]) {{
+        background-color: {panel_background};
+        color: {text_color};
+        border-color: {border_color};
+      }}
+      .stApp :is(button, [role="radio"])[aria-checked="true"] {{
+        background-color: {accent_color} !important;
+        color: {button_text_color} !important;
+        border-color: {accent_color} !important;
+      }}
+      .stApp :is(button[kind="primary"], a[kind="primary"]) {{
         background-color: {accent_color};
         color: {button_text_color};
         border-color: {accent_color};
       }}
-      .stApp :is(button, [role="button"]) {{
+      .stApp a[kind="secondary"] {{
+        background-color: {panel_background};
+        color: {text_color};
         border-color: {border_color};
+      }}
+      .stApp :is(button, [role="button"]) :is(p, span, strong) {{
+        color: inherit !important;
       }}
       .stApp :focus-visible {{
         outline-color: {accent_color};
@@ -272,12 +350,13 @@ with st.sidebar:
         st.rerun()
 
 st.title("Hydration dashboard")
-st.caption("Track today's intake, review your progress, and manage preferences.")
+st.caption("A clear view of your daily progress, trends, and preferences.")
 current_view = st.segmented_control(
     "Dashboard section",
     ["Today", "History and trends", "Challenges", "Settings"],
     default="Today",
     key="dashboard_section",
+    label_visibility="collapsed",
 )
 
 profile = user_profile
@@ -292,13 +371,26 @@ pct = round((today_intake / daily_goal) * 100) if daily_goal > 0 else 0
 remaining = max(0, daily_goal - today_intake)
 
 if current_view == "Today":
-    st.subheader(f"Welcome, {current_user.capitalize()}")
-    st.caption(local_now.strftime("%A, %B %d"))
+    greeting = (
+        "Good morning"
+        if local_now.hour < 12
+        else "Good afternoon"
+        if local_now.hour < 18
+        else "Good evening"
+    )
+    greeting_col, action_col = st.columns(
+        [3, 1],
+        vertical_alignment="center",
+    )
+    greeting_col.subheader(f"{greeting}, {current_user.capitalize()}")
+    greeting_col.caption(local_now.strftime("%A, %B %d"))
     public_api_url = os.getenv("PUBLIC_API_BASE_URL", "http://localhost:8000").rstrip("/")
-    st.link_button(
-        "Open offline logging app",
+    action_col.link_button(
+        "Offline logger",
         f"{public_api_url}/mobile/",
         icon=":material/smartphone:",
+        type="primary",
+        width="stretch",
     )
 
     with st.grid(4, min_column_width=240, gap="medium"):
@@ -375,6 +467,7 @@ if current_view == "Today":
                     if st.button(
                         f"{format_volume(amount, display_unit)}\n{label}",
                         key=f"quick_log_{amount}",
+                        type="primary",
                         width="stretch",
                     ):
                         log_water_intake(
@@ -425,6 +518,7 @@ if current_view == "Today":
                 custom_notes = st.text_input("Optional notes", max_chars=500)
                 submit_custom = st.form_submit_button(
                     "Record drink",
+                    type="primary",
                     width="stretch",
                 )
                 if submit_custom:
@@ -1173,6 +1267,11 @@ else:
                     "Time zone",
                     timezone_options,
                     index=timezone_index,
+                    format_func=lambda value: (
+                        "IST — India Standard Time (Asia/Kolkata)"
+                        if value == "Asia/Kolkata"
+                        else value
+                    ),
                     help="Used for daily summaries and scheduled reminder quiet hours.",
                 )
                 new_display_unit = st.selectbox(

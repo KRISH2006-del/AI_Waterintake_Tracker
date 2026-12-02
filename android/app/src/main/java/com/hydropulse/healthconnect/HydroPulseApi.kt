@@ -47,13 +47,13 @@ class HydroPulseApi {
         records.chunked(100).forEach { batch ->
             val entries = JSONArray()
             batch.forEach { record ->
-                entries.put(
-                    JSONObject()
-                        .put("intake_ml", record.intakeMl)
-                        .put("timestamp", record.timestamp)
-                        .put("beverage_type", "Water")
-                        .put("client_entry_id", record.clientEntryId),
-                )
+                val entry = JSONObject()
+                    .put("intake_ml", record.intakeMl)
+                    .put("timestamp", record.timestamp)
+                    .put("beverage_type", "Water")
+                    .put("client_entry_id", record.clientEntryId)
+                record.notes?.let { entry.put("notes", it) }
+                entries.put(entry)
             }
             val response = post(
                 url = "${normalizeBaseUrl(baseUrl)}/integrations/$userPath/import",

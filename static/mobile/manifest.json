@@ -1,12 +1,12 @@
 {
-  "name": "HydroPulse offline drink logger",
+  "name": "HydroPulse hydration logger",
   "short_name": "HydroPulse",
   "description": "Log hydration and sync pending drinks when back online.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#f3f7f8",
-  "theme_color": "#0b5f75",
+  "background_color": "#f4f8f6",
+  "theme_color": "#0f766e",
   "icons": [
     {
       "src": "./icon.svg",

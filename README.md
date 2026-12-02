@@ -23,14 +23,14 @@ HydroPulse AI is a hydration tracking application with a Streamlit dashboard, a 
 - Hydration pacing guidance and optional AI coaching
 - Email reminders with configurable schedules and quiet hours
 - CSV import for Apple Health, Google Health, or other compatible exports
-- Android companion app with read-only Health Connect hydration sync
+- Android companion app with read-only Health Connect hydration sync, including Samsung Health entries when shared by Samsung Health
 - Private invite-code challenges that share display names and goal-progress percentages
 - Account data export and password-confirmed account deletion
 - Mobile PWA with an offline drink queue that syncs after reconnecting
 - Background web push hydration reminders for subscribed PWA devices
 - Authenticated API endpoints and interactive API documentation
 
-> **Note:** Apple Health and Google Health exports are imported from CSV. The Android companion reads hydration records from Health Connect only after permission is granted and the user starts a sync. Background push requires HTTPS, browser permission, VAPID keys, outbound access to browser push services, and the reminder scheduler to be running.
+> **Note:** Apple Health and Google Health exports are imported from CSV. The Android companion reads hydration records from Health Connect only after permission is granted and the user starts a sync. Samsung Health hydration can be imported through Health Connect only when Samsung Health makes those records available there; availability depends on the Samsung Health version and device. Background push requires HTTPS, browser permission, VAPID keys, outbound access to browser push services, and the reminder scheduler to be running.
 
 ## Quick Start
 
@@ -149,7 +149,9 @@ Push delivery is best-effort: browser vendors deliver via their own push service
 
 ## Android Health Connect companion
 
-The native Android companion is in `android/`. It reads hydration records from Health Connect for the last 30 days and sends them to the signed-in HydroPulse account only when the user taps **Sync hydration from Health Connect**. It requests read access to hydration only; it does not write health records or run background sync. Repeated syncs skip records already imported.
+The native Android companion is in `android/`. It reads hydration records from Health Connect for the last 30 days and sends them to the signed-in HydroPulse account only when the user taps **Sync hydration from Health Connect**. To import Samsung Health water logs, connect Samsung Health to Health Connect and enable hydration/water sharing there if that option is available for your device and app version. Then grant HydroPulse permission to read hydration in Health Connect. Samsung Health entries are labeled in HydroPulse history when Health Connect identifies Samsung Health as their source.
+
+The companion imports all available Health Connect hydration records, not only Samsung Health records. It requests read access to hydration only; it does not write records back to Health Connect or Samsung Health and does not run background sync. Samsung Health data will not appear if Samsung Health does not share hydration records with Health Connect. Repeated syncs skip records already imported.
 
 Open the `android/` directory in Android Studio with JDK 17 and Android SDK 36 installed, then sync the Gradle project and run the `app` configuration on an Android device or emulator. The Android Health Connect app is built into Android 14 and later; Android 13 and earlier require the Health Connect app to be installed and updated.
 

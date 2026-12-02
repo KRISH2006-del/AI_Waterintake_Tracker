@@ -1,8 +1,19 @@
 :root {
   color-scheme: light;
   font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  color: #172b35;
-  background: #f3f7f8;
+  color: #172b2a;
+  background: #f4f8f6;
+  --page: #f4f8f6;
+  --surface: #ffffff;
+  --surface-muted: #eaf2ef;
+  --text: #172b2a;
+  --muted: #5b706b;
+  --border: #d5e4de;
+  --accent: #0f766e;
+  --accent-strong: #0b625c;
+  --focus: #c78b4b;
+  --error: #b42318;
+  --success: #176b48;
 }
 
 * {
@@ -10,87 +21,160 @@
 }
 
 body {
-  margin: 0;
   min-width: 320px;
+  margin: 0;
+  color: var(--text);
+  background:
+    radial-gradient(ellipse at 12% 0%, #dceee7 0, transparent 34rem),
+    var(--page);
 }
 
 main {
-  width: min(100% - 32px, 620px);
-  margin: 32px auto;
+  width: min(calc(100% - 32px), 760px);
+  margin: 40px auto;
 }
 
 .page-header {
-  margin-bottom: 24px;
+  position: relative;
+  overflow: hidden;
+  margin-bottom: 22px;
+  padding: clamp(24px, 6vw, 42px);
+  border: 1px solid #166f72;
+  border-radius: 24px;
+  color: #f3fbf9;
+  background: linear-gradient(130deg, #0d5e66 0%, #0f766e 56%, #288d83 100%);
+  box-shadow: 0 18px 48px rgb(19 74 68 / 16%);
+}
+
+.page-header::after {
+  position: absolute;
+  top: -84px;
+  right: -72px;
+  width: 240px;
+  height: 240px;
+  border: 1px solid rgb(255 255 255 / 18%);
+  border-radius: 50%;
+  background: rgb(255 255 255 / 5%);
+  content: "";
+  pointer-events: none;
 }
 
 .eyebrow {
-  color: #0b5f75;
-  font-size: 0.8rem;
+  position: relative;
+  z-index: 1;
+  margin: 0;
+  color: #c5eee4;
+  font-size: 0.78rem;
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.12em;
   text-transform: uppercase;
 }
 
 h1 {
-  margin: 8px 0;
-  font-size: clamp(1.8rem, 8vw, 2.6rem);
+  position: relative;
+  z-index: 1;
+  max-width: 15ch;
+  margin: 12px 0;
+  color: #ffffff;
+  font-size: clamp(2rem, 7vw, 3rem);
+  letter-spacing: -0.045em;
+  line-height: 1.08;
+}
+
+.page-header > p:last-child {
+  position: relative;
+  z-index: 1;
+  max-width: 54ch;
+  margin: 0;
+  color: #e0f2ed;
+  font-size: 1.02rem;
+  line-height: 1.6;
 }
 
 h2 {
-  margin-top: 0;
-  font-size: 1.2rem;
+  margin: 0 0 8px;
+  font-size: 1.25rem;
+  letter-spacing: -0.02em;
 }
 
 .panel,
 .goal-card {
-  border: 1px solid #d5e0e4;
-  border-radius: 14px;
-  background: #fff;
-  padding: 20px;
   margin: 16px 0;
+  padding: clamp(18px, 4vw, 26px);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow: 0 10px 28px rgb(22 57 50 / 6%);
+}
+
+.panel > p,
+.goal-card p {
+  color: var(--muted);
+  line-height: 1.55;
 }
 
 label {
   display: block;
-  margin: 14px 0 6px;
-  font-weight: 600;
+  margin: 16px 0 7px;
+  font-size: 0.92rem;
+  font-weight: 650;
 }
 
 input {
   width: 100%;
-  min-height: 44px;
-  padding: 10px 12px;
-  border: 1px solid #9aadb5;
-  border-radius: 8px;
+  min-height: 48px;
+  padding: 11px 13px;
+  border: 1px solid #b9ccc5;
+  border-radius: 10px;
+  color: var(--text);
+  background: var(--surface);
   font: inherit;
 }
 
 button {
-  min-height: 44px;
-  padding: 10px 14px;
-  border: 0;
-  border-radius: 8px;
-  background: #0b5f75;
-  color: #fff;
+  min-height: 46px;
+  padding: 11px 16px;
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+  color: #ffffff;
+  background: var(--accent);
   font: inherit;
   font-weight: 650;
   cursor: pointer;
+  transition: background-color 140ms ease, transform 140ms ease;
+}
+
+button:hover {
+  border-color: var(--accent-strong);
+  background: var(--accent-strong);
+  transform: translateY(-1px);
+}
+
+button:active {
+  transform: translateY(0);
 }
 
 button:focus-visible,
 input:focus-visible {
-  outline: 3px solid #f0a53a;
-  outline-offset: 2px;
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
 }
 
 #login-form > button {
   width: 100%;
-  margin-top: 18px;
+  margin-top: 20px;
 }
 
 .secondary-button {
-  background: #e6f0f3;
-  color: #124656;
+  border-color: var(--border);
+  color: var(--accent-strong);
+  background: var(--surface-muted);
+}
+
+.secondary-button:hover {
+  border-color: #b8d5ca;
+  color: var(--accent-strong);
+  background: #dcece5;
 }
 
 .account-row,
@@ -102,34 +186,70 @@ input:focus-visible {
 }
 
 .account-row p {
-  margin-top: 0;
+  margin: 0;
+}
+
+.account-row strong {
+  color: var(--text);
 }
 
 .input-row input {
   flex: 1;
+  min-width: 0;
 }
 
 .quick-actions {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
+  margin: 12px 0 18px;
+}
+
+.quick-actions button {
+  min-height: 58px;
+  padding: 10px 8px;
+}
+
+.goal-card {
+  border-color: #cfe2da;
+  background: linear-gradient(145deg, #f3faf6, #eaf4ef);
 }
 
 .goal-card p {
   margin: 0 0 6px;
-  color: #526771;
+  font-size: 0.9rem;
+  font-weight: 600;
 }
 
 .goal-card strong {
   display: block;
-  margin-bottom: 10px;
-  font-size: 1.25rem;
+  margin-bottom: 12px;
+  font-size: clamp(1.25rem, 5vw, 1.7rem);
+  letter-spacing: -0.025em;
 }
 
 progress {
   width: 100%;
   height: 12px;
-  accent-color: #0b7893;
+  overflow: hidden;
+  border: 0;
+  border-radius: 999px;
+  accent-color: var(--accent);
+}
+
+progress::-webkit-progress-bar {
+  border-radius: 999px;
+  background: #d8e7e1;
+}
+
+progress::-webkit-progress-value {
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+progress::-moz-progress-bar {
+  border-radius: 999px;
+  background: var(--accent);
 }
 
 #enable-notifications {
@@ -138,31 +258,115 @@ progress {
 }
 
 .small-print {
-  color: #526771;
+  color: var(--muted);
   font-size: 0.875rem;
-  line-height: 1.5;
+  line-height: 1.55;
 }
 
 #message {
   min-height: 1.5em;
+  color: var(--success);
+  font-weight: 600;
+}
+
+#message[data-state="error"] {
+  color: var(--error);
+}
+
+#connection-status,
+#queue-status,
+#notification-status {
+  color: var(--muted);
 }
 
 [hidden] {
   display: none !important;
 }
 
-@media (max-width: 420px) {
-  main {
-    width: min(100% - 20px, 620px);
-    margin: 20px auto;
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    color: #e4f0ed;
+    background: #0d191b;
+    --page: #0d191b;
+    --surface: #142629;
+    --surface-muted: #1b3033;
+    --text: #e4f0ed;
+    --muted: #a8c0bb;
+    --border: #294247;
+    --accent: #23998d;
+    --accent-strong: #1a7d74;
+    --focus: #f0c27b;
+    --error: #ff9a91;
+    --success: #7ce0ae;
+  }
+
+  body {
+    background:
+      radial-gradient(ellipse at 12% 0%, #1a3435 0, transparent 34rem),
+      var(--page);
+  }
+
+  .page-header {
+    border-color: #287c79;
+    background: linear-gradient(130deg, #123f48 0%, #155a59 56%, #1d6b61 100%);
+    box-shadow: 0 18px 48px rgb(0 0 0 / 20%);
   }
 
   .panel,
   .goal-card {
-    padding: 16px;
+    box-shadow: 0 10px 28px rgb(0 0 0 / 14%);
+  }
+
+  .goal-card {
+    border-color: #35544e;
+    background: linear-gradient(145deg, #1a3333, #18302c);
+  }
+
+  input {
+    border-color: #46605b;
+  }
+
+  .secondary-button {
+    color: #bcece1;
+  }
+
+  .secondary-button:hover {
+    border-color: #47726a;
+    color: #e4f0ed;
+    background: #284640;
+  }
+
+  progress::-webkit-progress-bar {
+    background: #294247;
+  }
+}
+
+@media (max-width: 560px) {
+  main {
+    width: min(calc(100% - 20px), 760px);
+    margin: 14px auto 24px;
+  }
+
+  .page-header {
+    margin-bottom: 14px;
+    border-radius: 18px;
+  }
+
+  .quick-actions {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .account-row {
     align-items: start;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
   }
 }
