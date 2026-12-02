@@ -45,6 +45,81 @@ def test_intake_edit_delete_and_history():
     assert history[0][1:3] == (500, "Electrolyte Solution")
     assert database.delete_intake_entry(entry_id, "test user")
 
+def test_search_notes_and_appearance_preferences():
+    assert database.register_user("history user", "secret123")[0]
+    entry_id = database.log_water_intake(
+        "history user",
+        350,
+        "Green tea",
+        custom_timestamp="2026-12-01 09:15:00",
+        notes="After breakfast",
+    )
+    results = database.get_intake_entries(
+        "history user",
+        start_date="2026-12-01",
+        end_date="2026-12-01",
+        beverage_type="Green tea",
+        min_ml=300,
+        max_ml=400,
+    )
+    assert results == [
+        {
+            "id": entry_id,
+            "intake_ml": 350,
+            "beverage_type": "Green tea",
+            "timestamp": "2026-12-01 09:15:00",
+            "notes": "After breakfast",
+        }
+    ]
+    assert database.update_intake_entry(
+        entry_id,
+        "history user",
+        350,
+        "Green tea",
+        "2026-12-01 09:15:00",
+        "Morning drink",
+    )
+    assert database.get_intake_entries(
+        "history user",
+        start_date="2026-12-01",
+        end_date="2026-12-01",
+    )[0]["notes"] == "Morning drink"
+
+    assert database.get_appearance_settings("history user") == {
+        "theme": "light",
+        "larger_text": False,
+        "high_contrast": False,
+    }
+    database.set_appearance_settings("history user", "dark", True, True)
+    assert database.get_appearance_settings("history user") == {
+        "theme": "dark",
+        "larger_text": True,
+        "high_contrast": True,
+    }
+
+def test_intake_search_escapes_like_wildcards():
+    assert database.register_user("search user", "secret123")[0]
+    database.log_water_intake(
+        "search user",
+        200,
+        "Tea 100%",
+        custom_timestamp="2026-12-01 09:15:00",
+    )
+    assert len(
+        database.get_intake_entries(
+            "search user",
+            "2026-12-01",
+            "2026-12-01",
+            beverage_query="100%",
+        )
+    ) == 1
+    assert database.get_intake_entries(
+        "search user",
+        "2026-12-01",
+        "2026-12-01",
+        beverage_query="100_",
+    ) == []
+
 
 def test_session_token():
     token = database.create_session_token("test user")

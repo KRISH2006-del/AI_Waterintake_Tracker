@@ -134,7 +134,8 @@ def create_table():
             intake_ml INTEGER NOT NULL,
             beverage_type TEXT DEFAULT 'Water',
             timestamp DATETIME DEFAULT CURRENT_TIMESTAMP,
-            client_entry_id TEXT
+            client_entry_id TEXT,
+            notes TEXT DEFAULT ''
         )
     ''')
 
@@ -192,6 +193,25 @@ def create_table():
             timezone TEXT,
             display_unit TEXT DEFAULT 'ml',
             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
+
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS appearance_settings (
+            user_id TEXT PRIMARY KEY,
+            theme TEXT NOT NULL DEFAULT 'light',
+            larger_text INTEGER NOT NULL DEFAULT 0,
+            high_contrast INTEGER NOT NULL DEFAULT 0
+        )
+    ''')
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS push_subscriptions (
+            user_id TEXT NOT NULL,
+            endpoint TEXT NOT NULL,
+            p256dh TEXT NOT NULL,
+            auth TEXT NOT NULL,
+            last_sent DATETIME,
+            PRIMARY KEY (user_id, endpoint)
         )
     ''')
 
@@ -261,9 +281,17 @@ def create_table():
         cursor.execute("ALTER TABLE water_intake ADD COLUMN client_entry_id TEXT")
     except sqlite3.OperationalError:
         pass
+    try:
+        cursor.execute("ALTER TABLE water_intake ADD COLUMN notes TEXT DEFAULT ''")
+    except sqlite3.OperationalError:
+        pass
     cursor.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_water_intake_client_entry "
         "ON water_intake(user_id, client_entry_id)"
+    )
+    cursor.execute(
+        "CREATE INDEX IF NOT EXISTS idx_water_intake_user_timestamp "
+        "ON water_intake(user_id, timestamp)"
     )
 
     conn.commit()
@@ -410,9 +438,13 @@ def log_water_intake(
     beverage_type: str = "Water",
     custom_timestamp: str = None,
     client_entry_id: str = None,
+    notes: str = "",
 ) -> int:
     """Log an intake entry using the user's local wall-clock time."""
     user_id = user_id.strip().lower()
+    notes = str(notes or "").strip()
+    if len(notes) > 500:
+        raise ValueError("Notes cannot exceed 500 characters.")
     profile = get_user_profile(user_id)
     timestamp = _normalize_user_timestamp(
         custom_timestamp, profile.get("timezone") or "UTC"
@@ -422,10 +454,10 @@ def log_water_intake(
     cursor.execute(
         '''
         INSERT OR IGNORE INTO water_intake
-            (user_id, intake_ml, beverage_type, timestamp, client_entry_id)
-        VALUES (?, ?, ?, ?, ?)
+            (user_id, intake_ml, beverage_type, timestamp, client_entry_id, notes)
+        VALUES (?, ?, ?, ?, ?, ?)
         ''',
-        (user_id, intake_ml, beverage_type, timestamp, client_entry_id),
+        (user_id, intake_ml, beverage_type, timestamp, client_entry_id, notes),
     )
     if client_entry_id and cursor.rowcount == 0:
         cursor.execute(
@@ -454,9 +486,26 @@ def import_intake_records(user_id: str, entries: list[dict]) -> dict:
         for entry in entries:
             intake_ml = int(entry["intake_ml"])
             beverage_type = str(entry.get("beverage_type") or "Water").strip()
+            client_entry_id = entry.get("client_entry_id")
+            if client_entry_id is not None:
+                client_entry_id = str(client_entry_id).strip()
+                if not 1 <= len(client_entry_id) <= 80:
+                    raise ValueError("An imported record ID must be between 1 and 80 characters.")
             if intake_ml <= 0 or intake_ml > 10000 or not beverage_type:
                 raise ValueError("Each imported record needs a positive amount up to 10,000 ml and a beverage.")
             timestamp = _normalize_user_timestamp(entry["timestamp"], timezone_name)
+            if client_entry_id:
+                cursor.execute(
+                    '''
+                    SELECT 1 FROM water_intake
+                    WHERE user_id = ? AND client_entry_id = ?
+                    LIMIT 1
+                    ''',
+                    (user_id, client_entry_id),
+                )
+                if cursor.fetchone():
+                    skipped += 1
+                    continue
             cursor.execute(
                 '''
                 SELECT 1 FROM water_intake
@@ -468,13 +517,23 @@ def import_intake_records(user_id: str, entries: list[dict]) -> dict:
             if cursor.fetchone():
                 skipped += 1
                 continue
+            notes = str(entry.get("notes") or "").strip()
+            if len(notes) > 500:
+                raise ValueError("Imported notes cannot exceed 500 characters.")
             cursor.execute(
                 '''
                 INSERT INTO water_intake
-                    (user_id, intake_ml, beverage_type, timestamp)
-                VALUES (?, ?, ?, ?)
+                    (user_id, intake_ml, beverage_type, timestamp, client_entry_id, notes)
+                VALUES (?, ?, ?, ?, ?, ?)
                 ''',
-                (user_id, intake_ml, beverage_type, timestamp),
+                (
+                    user_id,
+                    intake_ml,
+                    beverage_type,
+                    timestamp,
+                    client_entry_id,
+                    notes,
+                ),
             )
             imported += 1
         conn.commit()
@@ -520,6 +579,124 @@ def get_intake_history(user_id: str, limit: int = 50):
     history = cursor.fetchall()
     conn.close()
     return history
+
+def get_intake_entries(
+    user_id: str,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    beverage_query: str = "",
+    beverage_type: str | None = None,
+    min_ml: int | None = None,
+    max_ml: int | None = None,
+    limit: int = 2000,
+) -> list[dict]:
+    """Search a user's intake entries within an inclusive date range."""
+    user_id = user_id.strip().lower()
+    if (start_date is None) != (end_date is None):
+        raise ValueError("Both start and end dates are required when filtering by date.")
+    if start_date is not None and end_date is not None:
+        try:
+            start = datetime.strptime(start_date, "%Y-%m-%d").date()
+            end = datetime.strptime(end_date, "%Y-%m-%d").date()
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Dates must use YYYY-MM-DD format.") from exc
+        if end < start:
+            raise ValueError("The end date must be on or after the start date.")
+    if min_ml is not None and min_ml < 0:
+        raise ValueError("The minimum amount cannot be negative.")
+    if max_ml is not None and max_ml < 0:
+        raise ValueError("The maximum amount cannot be negative.")
+    if min_ml is not None and max_ml is not None and min_ml > max_ml:
+        raise ValueError("The minimum amount cannot exceed the maximum.")
+
+    clauses = ["user_id = ?"]
+    params: list = [user_id]
+    if start_date is not None and end_date is not None:
+        clauses.extend(
+            ["substr(timestamp, 1, 10) >= ?", "substr(timestamp, 1, 10) <= ?"]
+        )
+        params.extend([start.isoformat(), end.isoformat()])
+    if beverage_query:
+        escaped_query = (
+            beverage_query.strip()
+            .replace("\\", "\\\\")
+            .replace("%", "\\%")
+            .replace("_", "\\_")
+        )
+        clauses.append("beverage_type LIKE ? ESCAPE '\\'")
+        params.append(f"%{escaped_query}%")
+    if beverage_type:
+        clauses.append("beverage_type = ?")
+        params.append(beverage_type)
+    if min_ml is not None:
+        clauses.append("intake_ml >= ?")
+        params.append(min_ml)
+    if max_ml is not None:
+        clauses.append("intake_ml <= ?")
+        params.append(max_ml)
+    params.append(max(1, min(int(limit), 5000)))
+
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        f'''
+        SELECT id, intake_ml, beverage_type, timestamp, COALESCE(notes, '')
+        FROM water_intake
+        WHERE {" AND ".join(clauses)}
+        ORDER BY timestamp DESC, id DESC
+        LIMIT ?
+        ''',
+        params,
+    )
+    rows = cursor.fetchall()
+    conn.close()
+    return [
+        {
+            "id": row[0],
+            "intake_ml": row[1],
+            "beverage_type": row[2],
+            "timestamp": row[3],
+            "notes": row[4],
+        }
+        for row in rows
+    ]
+
+def get_monthly_intake_summary(user_id: str, year: int, month: int) -> dict[str, int]:
+    """Return daily intake totals for one calendar month."""
+    user_id = user_id.strip().lower()
+    if not 1 <= month <= 12:
+        raise ValueError("Month must be between 1 and 12.")
+    month_prefix = f"{year:04d}-{month:02d}"
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        '''
+        SELECT substr(timestamp, 1, 10), SUM(intake_ml)
+        FROM water_intake
+        WHERE user_id = ? AND substr(timestamp, 1, 7) = ?
+        GROUP BY substr(timestamp, 1, 10)
+        ''',
+        (user_id, month_prefix),
+    )
+    totals = {row[0]: int(row[1]) for row in cursor.fetchall()}
+    conn.close()
+    return totals
+
+def get_distinct_beverage_types(user_id: str) -> list[str]:
+    user_id = user_id.strip().lower()
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        '''
+        SELECT DISTINCT beverage_type FROM water_intake
+        WHERE user_id = ? AND beverage_type IS NOT NULL AND beverage_type != ''
+        ORDER BY beverage_type LIMIT 1000
+        ''',
+        (user_id,),
+    )
+    beverages = [row[0] for row in cursor.fetchall()]
+    conn.close()
+    return beverages
 
 def get_daily_summary(user_id: str, days: int = 7, timezone_name: str = None):
     """Retrieve daily totals for the last N days (useful for trend charts)."""
@@ -650,22 +827,161 @@ def update_intake_entry(
     intake_ml: int,
     beverage_type: str,
     timestamp: str,
+    notes: str | None = None,
 ) -> bool:
+    user_id = user_id.strip().lower()
+    if notes is not None and len(notes) > 500:
+        raise ValueError("Notes cannot exceed 500 characters.")
+    conn = get_connection()
+    cursor = conn.cursor()
+    if notes is None:
+        cursor.execute(
+            '''
+            UPDATE water_intake
+            SET intake_ml = ?, beverage_type = ?, timestamp = ?
+            WHERE id = ? AND user_id = ?
+            ''',
+            (intake_ml, beverage_type, timestamp, entry_id, user_id),
+        )
+    else:
+        cursor.execute(
+            '''
+            UPDATE water_intake
+            SET intake_ml = ?, beverage_type = ?, timestamp = ?, notes = ?
+            WHERE id = ? AND user_id = ?
+            ''',
+            (intake_ml, beverage_type, timestamp, notes.strip(), entry_id, user_id),
+        )
+    affected = cursor.rowcount
+    conn.commit()
+    conn.close()
+    return affected > 0
+
+def get_appearance_settings(user_id: str) -> dict:
+    user_id = user_id.strip().lower()
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT theme, larger_text, high_contrast FROM appearance_settings WHERE user_id = ?",
+        (user_id,),
+    )
+    row = cursor.fetchone()
+    conn.close()
+    if not row:
+        return {"theme": "light", "larger_text": False, "high_contrast": False}
+    return {
+        "theme": row[0] if row[0] in {"light", "dark"} else "light",
+        "larger_text": bool(row[1]),
+        "high_contrast": bool(row[2]),
+    }
+
+def set_appearance_settings(
+    user_id: str,
+    theme: str,
+    larger_text: bool,
+    high_contrast: bool,
+) -> None:
+    user_id = user_id.strip().lower()
+    if theme not in {"light", "dark"}:
+        raise ValueError("Theme must be light or dark.")
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        '''
+        INSERT INTO appearance_settings (user_id, theme, larger_text, high_contrast)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(user_id) DO UPDATE SET
+            theme = excluded.theme,
+            larger_text = excluded.larger_text,
+            high_contrast = excluded.high_contrast
+        ''',
+        (user_id, theme, int(larger_text), int(high_contrast)),
+    )
+    conn.commit()
+    conn.close()
+
+def save_push_subscription(
+    user_id: str,
+    endpoint: str,
+    p256dh: str,
+    auth: str,
+) -> None:
     user_id = user_id.strip().lower()
     conn = get_connection()
     cursor = conn.cursor()
     cursor.execute(
         '''
-        UPDATE water_intake
-        SET intake_ml = ?, beverage_type = ?, timestamp = ?
-        WHERE id = ? AND user_id = ?
+        INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(user_id, endpoint) DO UPDATE SET
+            p256dh = excluded.p256dh,
+            auth = excluded.auth
         ''',
-        (intake_ml, beverage_type, timestamp, entry_id, user_id),
+        (user_id, endpoint, p256dh, auth),
     )
-    affected = cursor.rowcount
     conn.commit()
     conn.close()
-    return affected > 0
+
+def delete_push_subscription(user_id: str, endpoint: str) -> bool:
+    user_id = user_id.strip().lower()
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        "DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?",
+        (user_id, endpoint),
+    )
+    deleted = cursor.rowcount > 0
+    conn.commit()
+    conn.close()
+    return deleted
+
+def get_push_subscriptions_for_reminders() -> list[dict]:
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        '''
+        SELECT s.user_id, s.endpoint, s.p256dh, s.auth, s.last_sent,
+               COALESCE(r.inactivity_hours, 2.0),
+               COALESCE(NULLIF(p.timezone, ''), 'UTC')
+        FROM push_subscriptions s
+        LEFT JOIN reminder_settings r ON r.user_id = s.user_id
+        LEFT JOIN user_profiles p ON p.user_id = s.user_id
+        WHERE COALESCE(r.enabled, 1) = 1
+        ORDER BY s.user_id, s.endpoint
+        '''
+    )
+    rows = cursor.fetchall()
+    conn.close()
+    return [
+        {
+            "user_id": row[0],
+            "endpoint": row[1],
+            "p256dh": row[2],
+            "auth": row[3],
+            "last_sent": row[4],
+            "inactivity_hours": float(row[5]),
+            "timezone": row[6],
+        }
+        for row in rows
+    ]
+
+def mark_push_subscription_sent(user_id: str, endpoint: str, timezone_name: str) -> None:
+    now_str = _normalize_user_timestamp(None, timezone_name)
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        "UPDATE push_subscriptions SET last_sent = ? WHERE user_id = ? AND endpoint = ?",
+        (now_str, user_id.strip().lower(), endpoint),
+    )
+    conn.commit()
+    conn.close()
+
+def delete_push_subscription_by_endpoint(endpoint: str) -> None:
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("DELETE FROM push_subscriptions WHERE endpoint = ?", (endpoint,))
+    conn.commit()
+    conn.close()
 
 def delete_intake_entries(entry_ids: list[int], user_id: str) -> int:
     user_id = user_id.strip().lower()
@@ -1191,14 +1507,19 @@ def export_user_data(user_id: str) -> dict:
     cursor = conn.cursor()
     cursor.execute(
         '''
-        SELECT intake_ml, beverage_type, timestamp
+        SELECT intake_ml, beverage_type, timestamp, COALESCE(notes, '')
         FROM water_intake WHERE user_id = ?
         ORDER BY timestamp, id
         ''',
         (user_id,),
     )
     intake = [
-        {"intake_ml": row[0], "beverage_type": row[1], "timestamp": row[2]}
+        {
+            "intake_ml": row[0],
+            "beverage_type": row[1],
+            "timestamp": row[2],
+            "notes": row[3],
+        }
         for row in cursor.fetchall()
     ]
     cursor.execute(
@@ -1238,6 +1559,7 @@ def export_user_data(user_id: str) -> dict:
     return {
         "username": user_id,
         "profile": get_user_profile(user_id),
+        "appearance_settings": get_appearance_settings(user_id),
         "reminder_settings": get_user_reminder_setting(user_id),
         "intake_history": intake,
         "email_delivery_history": email_logs,
@@ -1266,6 +1588,8 @@ def delete_user_account(user_id: str) -> bool:
     cursor.execute("DELETE FROM water_intake WHERE user_id = ?", (user_id,))
     cursor.execute("DELETE FROM email_logs WHERE user_id = ?", (user_id,))
     cursor.execute("DELETE FROM reminder_settings WHERE user_id = ?", (user_id,))
+    cursor.execute("DELETE FROM appearance_settings WHERE user_id = ?", (user_id,))
+    cursor.execute("DELETE FROM push_subscriptions WHERE user_id = ?", (user_id,))
     cursor.execute("DELETE FROM user_profiles WHERE user_id = ?", (user_id,))
     cursor.execute("DELETE FROM users WHERE username = ?", (user_id,))
     deleted = cursor.rowcount > 0

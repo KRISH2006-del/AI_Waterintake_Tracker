@@ -6,10 +6,10 @@
     <meta name="theme-color" content="#0b5f75">
     <meta name="description" content="Log hydration quickly, including when you are offline.">
     <title>HydroPulse offline logger</title>
-    <link rel="manifest" href="./manifest.json?v=4">
-    <link rel="icon" href="./icon.svg?v=4" type="image/svg+xml">
-    <link rel="stylesheet" href="./app.css?v=4">
-    <script defer src="./app.js?v=4"></script>
+    <link rel="manifest" href="./manifest.json?v=5">
+    <link rel="icon" href="./icon.svg?v=5" type="image/svg+xml">
+    <link rel="stylesheet" href="./app.css?v=5">
+    <script defer src="./app.js?v=5"></script>
   </head>
   <body>
     <main>
@@ -56,13 +56,15 @@
             <input id="custom-amount" type="number" min="50" max="2500" step="50" value="250" required>
             <button type="submit">Log drink</button>
           </div>
+          <label for="entry-notes">Optional notes</label>
+          <input id="entry-notes" type="text" maxlength="500" autocomplete="off">
         </form>
         <button id="enable-notifications" class="secondary-button" type="button">
-          Allow browser notifications
+          Enable background reminders
         </button>
         <p id="notification-status" class="small-print" role="status" aria-live="polite"></p>
         <p class="small-print">
-          Browser reminders run only while this app is open and visible. Background push is not enabled.
+          Background reminders require HTTPS, notification permission, and push service configuration on the server.
         </p>
       </section>
       <p id="message" role="status" aria-live="polite"></p>

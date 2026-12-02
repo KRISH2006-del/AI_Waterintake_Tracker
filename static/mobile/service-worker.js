@@ -1,11 +1,11 @@
-const CACHE_NAME = "hydropulse-mobile-v4";
+const CACHE_NAME = "hydropulse-mobile-v5";
 const APP_SHELL = [
-  "./?v=4",
-  "./index.html?v=4",
-  "./app.js?v=4",
-  "./app.css?v=4",
-  "./manifest.json?v=4",
-  "./icon.svg?v=4",
+  "./?v=5",
+  "./index.html?v=5",
+  "./app.js?v=5",
+  "./app.css?v=5",
+  "./manifest.json?v=5",
+  "./icon.svg?v=5",
 ];
 
 self.addEventListener("install", (event) => {
@@ -49,11 +49,41 @@ self.addEventListener("fetch", (event) => {
         return response;
       } catch (error) {
         if (event.request.mode === "navigate") {
-          const appShell = await caches.match("./index.html?v=4");
+          const appShell = await caches.match("./index.html?v=5");
           if (appShell) return appShell;
         }
         throw error;
       }
+    }),
+  );
+});
+
+self.addEventListener("push", (event) => {
+  const payload = event.data ? event.data.json() : {};
+  const notificationOptions = {
+    body: payload.body || "Your hydration reminder is ready.",
+    icon: "./icon.svg",
+    data: { url: payload.url || "./" },
+  };
+  event.waitUntil(
+    self.registration.showNotification(
+      payload.title || "HydroPulse hydration reminder",
+      notificationOptions,
+    ),
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const targetUrl = new URL(
+    event.notification.data?.url || "./",
+    self.registration.scope,
+  ).href;
+  event.waitUntil(
+    clients.matchAll({ type: "window", includeUncontrolled: true }).then((windows) => {
+      const existing = windows.find((client) => client.url === targetUrl);
+      if (existing) return existing.focus();
+      return clients.openWindow(targetUrl);
     }),
   );
 });

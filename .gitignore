@@ -4,3 +4,8 @@ __pycache__/
 .pytest_cache/
 app.log
 water_tracker.db
+android/.gradle/
+android/local.properties
+android/**/build/
+*.jks
+*.keystore

@@ -5,15 +5,89 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 from src.database import (
     get_all_active_reminder_users,
-    update_last_reminder_sent
+    update_last_reminder_sent,
+    get_push_subscriptions_for_reminders,
+    mark_push_subscription_sent,
+    delete_push_subscription_by_endpoint,
 )
 from src.notifier import (
     evaluate_reminder,
     send_hydration_email,
     is_smtp_configured
 )
+from src.push_notifications import (
+    get_public_key,
+    is_expired_subscription_error,
+    send_push_notification,
+)
 
 logger = logging.getLogger(__name__)
+
+def process_push_reminder_cycle() -> dict:
+    """Deliver due hydration reminders to subscribed service workers."""
+    subscriptions = get_push_subscriptions_for_reminders()
+    stats = {
+        "subscriptions_checked": len(subscriptions),
+        "push_reminders_sent": 0,
+        "push_skipped_cooldown": 0,
+        "push_skipped_on_track": 0,
+        "push_errors": [],
+    }
+    if not get_public_key():
+        return stats
+
+    for subscription in subscriptions:
+        user_id = subscription["user_id"]
+        timezone_name = subscription["timezone"]
+        user_now = datetime.now(ZoneInfo(timezone_name)).replace(tzinfo=None)
+        last_sent = subscription["last_sent"]
+        if last_sent:
+            try:
+                last_sent_at = datetime.strptime(last_sent, "%Y-%m-%d %H:%M:%S")
+            except ValueError:
+                logger.warning(
+                    "Invalid push cooldown timestamp for user %s; skipping subscription.",
+                    user_id,
+                )
+                stats["push_skipped_cooldown"] += 1
+                continue
+            if (user_now - last_sent_at).total_seconds() < 2700:
+                stats["push_skipped_cooldown"] += 1
+                continue
+
+        try:
+            should_notify, message, _ = evaluate_reminder(
+                user_id,
+                subscription["inactivity_hours"],
+            )
+            if not should_notify:
+                stats["push_skipped_on_track"] += 1
+                continue
+            send_push_notification(
+                subscription,
+                "HydroPulse hydration reminder",
+                message,
+            )
+            mark_push_subscription_sent(
+                user_id,
+                subscription["endpoint"],
+                timezone_name,
+            )
+            stats["push_reminders_sent"] += 1
+        except Exception as exc:
+            if is_expired_subscription_error(exc):
+                delete_push_subscription_by_endpoint(subscription["endpoint"])
+                logger.info("Removed expired push subscription for user %s.", user_id)
+                continue
+            error_message = f"{user_id}: push delivery failed ({type(exc).__name__})"
+            stats["push_errors"].append(error_message)
+            logger.error(
+                "Could not deliver a push reminder for user %s (%s).",
+                user_id,
+                type(exc).__name__,
+            )
+
+    return stats
 
 def process_reminder_cycle() -> dict:
     """
@@ -74,6 +148,7 @@ def process_reminder_cycle() -> dict:
             stats["errors"].append(err)
             logger.error(err)
 
+    stats.update(process_push_reminder_cycle())
     return stats
 
 class AutomatedEmailScheduler:

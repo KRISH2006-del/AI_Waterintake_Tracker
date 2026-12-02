@@ -18,6 +18,8 @@ let reconnectTimer = null;
 let todayTotalMl = 0;
 let dailyGoalMl = 0;
 let apiAvailable = navigator.onLine;
+let pushConfigured = false;
+let backgroundPushEnabled = false;
 
 function readSession() {
   try {
@@ -66,6 +68,9 @@ function setSession(nextSession) {
     document.querySelector("#account-name").textContent = session.username;
     restoreCachedSummary();
     updateNotificationStatus();
+    refreshPushSubscriptionStatus().catch((error) => {
+      setMessage(`Could not check push subscription status: ${error.message}`, true);
+    });
     refresh();
     window.clearInterval(reminderTimer);
     window.clearInterval(reconnectTimer);
@@ -83,6 +88,14 @@ function setSession(nextSession) {
     window.clearInterval(reminderTimer);
     window.clearInterval(reconnectTimer);
   }
+}
+
+async function refreshPushSubscriptionStatus() {
+  if (!session || !("serviceWorker" in navigator) || !("PushManager" in window)) return;
+  const registration = await navigator.serviceWorker.ready;
+  const subscription = await registration.pushManager.getSubscription();
+  backgroundPushEnabled = Boolean(subscription);
+  updateNotificationStatus();
 }
 
 function authHeaders() {
@@ -169,11 +182,15 @@ async function refresh() {
   document.querySelector("#connection-status").textContent = "Online";
   renderQueue();
   try {
-    const [summary, history, settings] = await Promise.all([
+    const [summary, history, settings, pushStatus] = await Promise.all([
       request(`/today/${encodeURIComponent(session.username)}`),
       request(`/history/${encodeURIComponent(session.username)}?limit=1`),
       request(`/reminders/settings/${encodeURIComponent(session.username)}`),
+      request("/push/vapid-public-key"),
     ]);
+    pushConfigured = pushStatus.configured;
+    const registration = await navigator.serviceWorker?.ready;
+    backgroundPushEnabled = Boolean(await registration?.pushManager?.getSubscription());
     todayTotalMl = summary.today_total_ml;
     dailyGoalMl = summary.daily_goal_ml;
     reminderSettings = settings;
@@ -220,6 +237,7 @@ function addToQueue(intakeMl) {
     intake_ml: intakeMl,
     beverage_type: "Water",
     timestamp: localTimestamp(),
+    notes: document.querySelector("#entry-notes").value.trim(),
   };
   queue.push(entry);
   try {
@@ -231,6 +249,7 @@ function addToQueue(intakeMl) {
     setMessage(`Could not save this drink on the device: ${error.message}`, true);
     return;
   }
+  document.querySelector("#entry-notes").value = "";
   setMessage(navigator.onLine && apiAvailable ? "Drink saved. Syncing now." : "Drink saved on this device.");
   if (navigator.onLine && apiAvailable) syncQueue();
 }
@@ -274,6 +293,7 @@ async function syncQueue() {
 async function checkBrowserReminder() {
   if (
     !session ||
+    backgroundPushEnabled ||
     document.visibilityState !== "visible" ||
     !("Notification" in window) ||
     Notification.permission !== "granted" ||
@@ -321,15 +341,23 @@ function updateNotificationStatus() {
     notificationStatus.textContent = "This browser does not support notifications.";
   } else if (!isSecureContext) {
     notificationStatus.textContent = "Browser notifications require a secure connection (HTTPS or localhost).";
+  } else if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
+    notificationStatus.textContent =
+      "This browser does not support background push. Visible reminders may still work while the app is open.";
   } else if (Notification.permission === "denied") {
     notificationStatus.textContent =
       "Notifications are blocked for this site. Allow them in the browser's site settings, then reload this page.";
   } else if (Notification.permission === "granted") {
-    notificationStatus.textContent =
-      "Notifications are allowed. Keep this page open and visible for reminders.";
+    notificationStatus.textContent = backgroundPushEnabled
+      ? "Background push reminders are enabled for this device."
+      : pushConfigured
+        ? "Notifications are allowed. Enable background reminders for delivery while this app is closed."
+        : "Notifications are allowed, but background push is not configured on this server.";
   } else {
     notificationStatus.textContent =
-      "Allow notifications to receive reminders while this page is open and visible.";
+      pushConfigured
+        ? "Enable notifications to receive reminders while this app is open or closed."
+        : "Background push requires notification permission and server-side VAPID configuration.";
   }
 }
 
@@ -373,27 +401,81 @@ document.querySelector("#custom-form").addEventListener("submit", (event) => {
 });
 
 document.querySelector("#enable-notifications").addEventListener("click", async () => {
-  if (!("Notification" in window) || !isSecureContext) {
+  if (
+    !("Notification" in window) ||
+    !("serviceWorker" in navigator) ||
+    !("PushManager" in window) ||
+    !isSecureContext
+  ) {
     updateNotificationStatus();
     return;
   }
   try {
-    const permission = await Notification.requestPermission();
-    updateNotificationStatus();
-    if (permission === "granted") {
-      setMessage("Browser reminders are enabled while this page is open and visible.");
-      checkBrowserReminder();
-    } else if (permission === "denied") {
-      setMessage("Notifications are blocked. Change this site's notification permission in your browser settings.", true);
-    } else {
-      setMessage("Notification permission was not granted.", true);
+    const pushStatus = await request("/push/vapid-public-key");
+    pushConfigured = pushStatus.configured;
+    if (!pushConfigured) {
+      updateNotificationStatus();
+      setMessage("Background push is not configured on this server. Set its VAPID keys first.", true);
+      return;
     }
+    const permission = await Notification.requestPermission();
+    if (permission === "denied") {
+      updateNotificationStatus();
+      setMessage("Notifications are blocked. Change this site's notification permission in your browser settings.", true);
+      return;
+    }
+    if (permission !== "granted") {
+      updateNotificationStatus();
+      setMessage("Notification permission was not granted.", true);
+      return;
+    }
+
+    const registration = await navigator.serviceWorker.ready;
+    let subscription = await registration.pushManager.getSubscription();
+    if (!subscription) {
+      subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(pushStatus.public_key),
+      });
+    }
+    await request("/push/subscriptions", {
+      method: "POST",
+      body: JSON.stringify(subscription.toJSON()),
+    });
+    backgroundPushEnabled = true;
+    updateNotificationStatus();
+    setMessage("Background hydration reminders are enabled for this device.");
   } catch (error) {
-    setMessage(`Could not request notification permission: ${error.message}`, true);
+    setMessage(`Could not enable background reminders: ${error.message}`, true);
   }
 });
 
-document.querySelector("#sign-out").addEventListener("click", () => setSession(null));
+function urlBase64ToUint8Array(value) {
+  const padding = "=".repeat((4 - (value.length % 4)) % 4);
+  const base64 = (value + padding).replace(/-/g, "+").replace(/_/g, "/");
+  return Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
+}
+
+document.querySelector("#sign-out").addEventListener("click", async () => {
+  try {
+    const registration = await navigator.serviceWorker?.ready;
+    const subscription = await registration?.pushManager?.getSubscription();
+    if (subscription) {
+      if (navigator.onLine && apiAvailable) {
+        await request("/push/subscriptions", {
+          method: "DELETE",
+          body: JSON.stringify({ endpoint: subscription.endpoint }),
+        });
+      }
+      await subscription.unsubscribe();
+    }
+    backgroundPushEnabled = false;
+    setSession(null);
+    setMessage("Signed out. Background reminders were removed from this device.");
+  } catch (error) {
+    setMessage(`Could not disable this device's background reminders: ${error.message}`, true);
+  }
+});
 window.addEventListener("online", () => {
   apiAvailable = true;
   refresh();

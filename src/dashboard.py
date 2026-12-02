@@ -2,6 +2,7 @@ import sys
 import json
 import os
 import math
+import calendar
 from pathlib import Path
 
 # Add project root to sys.path
@@ -9,7 +10,7 @@ sys.path.append(str(Path(__file__).resolve().parent.parent))
 
 import streamlit as st
 import pandas as pd
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo, available_timezones
 from src.agent import WaterIntakeAgent
 from src.database import (
@@ -18,8 +19,13 @@ from src.database import (
     log_water_intake,
     get_daily_intake,
     get_intake_history,
+    get_intake_entries,
+    get_monthly_intake_summary,
+    get_distinct_beverage_types,
     get_daily_summary,
     get_user_profile,
+    get_appearance_settings,
+    set_appearance_settings,
     set_user_profile,
     update_user_email,
     is_valid_email,
@@ -100,6 +106,8 @@ if 'agent' not in st.session_state:
 
 if 'latest_analysis' not in st.session_state:
     st.session_state.latest_analysis = None
+if st.session_state.pop("clear_today_entry_notes", False):
+    st.session_state["today_entry_notes"] = ""
 
 # --- AUTHENTICATION SCREEN ---
 if not st.session_state.authenticated:
@@ -179,6 +187,75 @@ if not st.session_state.authenticated:
 current_user = st.session_state.current_user
 user_profile = initialize_user_timezone(current_user)
 user_email = user_profile.get("email", "")
+appearance = get_appearance_settings(current_user)
+
+if appearance["theme"] == "dark":
+    if appearance["high_contrast"]:
+        page_background, panel_background = "#000000", "#000000"
+        text_color, muted_color, border_color, accent_color = (
+            "#ffffff", "#ffffff", "#ffffff", "#ffff00"
+        )
+    else:
+        page_background, panel_background = "#0b1320", "#152033"
+        text_color, muted_color, border_color, accent_color = (
+            "#e6edf7", "#b2c0d0", "#516579", "#56c7e8"
+        )
+else:
+    if appearance["high_contrast"]:
+        page_background, panel_background = "#ffffff", "#ffffff"
+        text_color, muted_color, border_color, accent_color = (
+            "#111111", "#222222", "#111111", "#004f8f"
+        )
+    else:
+        page_background, panel_background = "#f3f7f8", "#ffffff"
+        text_color, muted_color, border_color, accent_color = (
+            "#172b35", "#526771", "#d5e0e4", "#0b5f75"
+        )
+
+base_font_size = "112.5%" if appearance["larger_text"] else "100%"
+button_text_color = "#000000" if appearance["theme"] == "dark" else "#ffffff"
+control_border_width = "2px" if appearance["high_contrast"] else "1px"
+st.html(
+    f"""
+    <style>
+      :root {{ color-scheme: {appearance["theme"]}; font-size: {base_font_size}; }}
+      body, .stApp, [data-testid="stAppViewContainer"] {{
+        background-color: {page_background} !important;
+        color: {text_color} !important;
+      }}
+      .stApp :is(p, h1, h2, h3, h4, h5, h6, label, li, small, strong, em, span) {{
+        color: {text_color};
+      }}
+      .stApp a, .stApp a:visited {{ color: {accent_color}; }}
+      .stApp :is([data-testid="stCaptionContainer"], [data-testid="stWidgetLabel"]) {{
+        color: {muted_color};
+      }}
+      [data-testid="stVerticalBlockBorderWrapper"], [data-testid="stForm"],
+      [data-testid="stExpander"] {{
+        background-color: {panel_background};
+        border-color: {border_color} !important;
+      }}
+      .stApp :is(input, textarea, [role="combobox"]) {{
+        color: {text_color};
+        background-color: {panel_background};
+        border-color: {border_color};
+        border-width: {control_border_width};
+      }}
+      .stApp button[kind="primary"] {{
+        background-color: {accent_color};
+        color: {button_text_color};
+        border-color: {accent_color};
+      }}
+      .stApp :is(button, [role="button"]) {{
+        border-color: {border_color};
+      }}
+      .stApp :focus-visible {{
+        outline-color: {accent_color};
+        outline-width: 3px;
+      }}
+    </style>
+    """
+)
 
 with st.sidebar:
     st.title(APP_NAME)
@@ -186,7 +263,7 @@ with st.sidebar:
     if user_email:
         st.caption(user_email)
     else:
-        st.caption("Add an email address in settings to receive reminders.")
+        st.caption("Add an email address in settings to receive email reminders.")
 
     if st.button("Sign out", width="stretch"):
         st.session_state.authenticated = False
@@ -283,6 +360,11 @@ if current_view == "Today":
         with st.container(border=True):
             st.subheader("Log a drink")
             st.caption("Choose a quick water amount or enter a custom beverage.")
+            st.text_input(
+                "Optional notes for your next drink",
+                max_chars=500,
+                key="today_entry_notes",
+            )
             with st.container(horizontal=True):
                 for amount, label in [
                     (150, "Small glass"),
@@ -295,7 +377,13 @@ if current_view == "Today":
                         key=f"quick_log_{amount}",
                         width="stretch",
                     ):
-                        log_water_intake(current_user, amount, beverage_type="Water")
+                        log_water_intake(
+                            current_user,
+                            amount,
+                            beverage_type="Water",
+                            notes=st.session_state.get("today_entry_notes", ""),
+                        )
+                        st.session_state["clear_today_entry_notes"] = True
                         updated_total = get_daily_intake(current_user, date_str=today_date)
                         st.session_state.latest_analysis = st.session_state.agent.analyze_intake(
                             intake_ml=amount,
@@ -334,6 +422,7 @@ if current_view == "Today":
                             "Other",
                         ],
                     )
+                custom_notes = st.text_input("Optional notes", max_chars=500)
                 submit_custom = st.form_submit_button(
                     "Record drink",
                     width="stretch",
@@ -344,6 +433,7 @@ if current_view == "Today":
                         current_user,
                         custom_intake_ml,
                         beverage_type=beverage_choice,
+                        notes=custom_notes,
                     )
                     updated_total = get_daily_intake(current_user, date_str=today_date)
                     st.session_state.latest_analysis = st.session_state.agent.analyze_intake(
@@ -427,6 +517,115 @@ if current_view == "Today":
 
 elif current_view == "History and trends":
     st.subheader("History and trends")
+    today_local_date = local_now.date()
+    current_month = date(today_local_date.year, today_local_date.month, 1)
+    if "history_calendar_month" not in st.session_state:
+        st.session_state.history_calendar_month = current_month
+    if st.session_state.history_calendar_month > current_month:
+        st.session_state.history_calendar_month = current_month
+    if "history_selected_date" not in st.session_state:
+        st.session_state.history_selected_date = today_local_date
+
+    month_cursor = st.session_state.history_calendar_month
+    month_start = month_cursor
+    month_end = date(
+        month_cursor.year,
+        month_cursor.month,
+        calendar.monthrange(month_cursor.year, month_cursor.month)[1],
+    )
+    month_totals = get_monthly_intake_summary(
+        current_user,
+        month_cursor.year,
+        month_cursor.month,
+    )
+
+    with st.container(border=True):
+        st.subheader("Calendar")
+        previous_col, month_col, next_col = st.columns([1, 3, 1], vertical_alignment="center")
+        if previous_col.button(
+            "Previous month",
+            icon=":material/chevron_left:",
+            key="calendar_previous_month",
+        ):
+            previous = month_cursor.replace(day=1) - timedelta(days=1)
+            st.session_state.history_calendar_month = previous.replace(day=1)
+            st.session_state.history_selected_date = previous
+            st.rerun()
+        month_col.markdown(
+            f"#### {calendar.month_name[month_cursor.month]} {month_cursor.year}"
+        )
+        if next_col.button(
+            "Next month",
+            icon=":material/chevron_right:",
+            key="calendar_next_month",
+            disabled=month_cursor >= current_month,
+        ):
+            next_month = (month_cursor.replace(day=28) + timedelta(days=4)).replace(day=1)
+            st.session_state.history_calendar_month = next_month
+            st.session_state.history_selected_date = next_month
+            st.rerun()
+
+        calendar.setfirstweekday(calendar.MONDAY)
+        weekday_columns = st.columns(7)
+        for column, weekday in zip(weekday_columns, ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")):
+            column.caption(weekday)
+        for week in calendar.monthcalendar(month_cursor.year, month_cursor.month):
+            day_columns = st.columns(7)
+            for weekday_index, day_number in enumerate(week):
+                if day_number == 0:
+                    day_columns[weekday_index].empty()
+                    continue
+                calendar_date = date(month_cursor.year, month_cursor.month, day_number)
+                total_ml = month_totals.get(calendar_date.isoformat(), 0)
+                is_selected = calendar_date == st.session_state.history_selected_date
+                if day_columns[weekday_index].button(
+                    str(day_number),
+                    key=f"calendar_day_{calendar_date.isoformat()}",
+                    type="primary" if is_selected else "secondary",
+                    width="stretch",
+                    disabled=calendar_date > today_local_date,
+                    help=(
+                        f"{calendar_date.strftime('%A, %B %d')}: "
+                        f"{format_volume(total_ml, display_unit)} logged"
+                    ),
+                ):
+                    st.session_state.history_selected_date = calendar_date
+                    st.rerun()
+
+        selected_date = st.session_state.history_selected_date
+        selected_entries = get_intake_entries(
+            current_user,
+            start_date=selected_date.isoformat(),
+            end_date=selected_date.isoformat(),
+        )
+        selected_total = sum(entry["intake_ml"] for entry in selected_entries)
+        st.metric(
+            f"Intake on {selected_date.strftime('%B %d, %Y')}",
+            format_volume(selected_total, display_unit),
+            border=True,
+        )
+        if selected_entries:
+            selected_df = pd.DataFrame(
+                [
+                    {
+                        "Date and time": pd.to_datetime(entry["timestamp"]),
+                        "Beverage": entry["beverage_type"],
+                        f"Amount ({display_unit})": from_milliliters(
+                            entry["intake_ml"], display_unit
+                        ),
+                        "Notes": entry["notes"],
+                    }
+                    for entry in selected_entries
+                ]
+            )
+            st.dataframe(
+                selected_df,
+                hide_index=True,
+                alt=f"Hydration entries for {selected_date.isoformat()}",
+            )
+        else:
+            st.caption("No drinks were logged on this date.")
+
     period = st.segmented_control(
         "Show data for",
         ["7 days", "30 days", "90 days"],
@@ -551,7 +750,7 @@ elif current_view == "History and trends":
 
     weekly_rows = get_daily_summary(current_user, days=14)
     if weekly_rows:
-        weekly_totals = {date: int(total) for date, total in weekly_rows}
+        weekly_totals = {date_string: int(total) for date_string, total in weekly_rows}
         current_week_dates = [
             (local_now.date() - timedelta(days=offset)).isoformat()
             for offset in range(6, -1, -1)
@@ -570,7 +769,10 @@ elif current_view == "History and trends":
             if previous_average_ml
             else None
         )
-        best_day = max(current_week_dates, key=lambda date: weekly_totals.get(date, 0))
+        best_day = max(
+            current_week_dates,
+            key=lambda date_string: weekly_totals.get(date_string, 0),
+        )
         report_text = (
             f"HydroPulse weekly summary for {current_week_dates[0]} to "
             f"{current_week_dates[-1]}\n"
@@ -606,39 +808,114 @@ elif current_view == "History and trends":
             )
 
     with st.container(border=True):
-        st.subheader("Hydration history")
-        history_records = get_intake_history(current_user, limit=100)
-        if history_records:
-            history_df = pd.DataFrame(
-                history_records,
-                columns=["Entry ID", "Amount (ml)", "Beverage", "Date and time"],
+        st.subheader("Drink search and notes")
+        beverage_options = ["All beverages", *get_distinct_beverage_types(current_user)]
+        default_search_end = min(month_end, today_local_date)
+        with st.form("hydration_history_search_form"):
+            date_range = st.date_input(
+                "Date range",
+                value=(month_start, default_search_end),
+                max_value=today_local_date,
+                format="YYYY-MM-DD",
             )
-            amount_column = f"Amount ({display_unit})"
-            export_df = history_df[["Date and time", "Beverage", "Amount (ml)"]].copy()
-            export_df["Amount (ml)"] = export_df["Amount (ml)"].map(
-                lambda value: from_milliliters(value, display_unit)
+            search_col, beverage_col, amount_col = st.columns(3)
+            with search_col:
+                beverage_search = st.text_input(
+                    "Search beverage name",
+                    placeholder="Search beverage",
+                )
+            with beverage_col:
+                beverage_filter = st.selectbox("Filter by beverage", beverage_options)
+            with amount_col:
+                amount_limit = round(from_milliliters(10000, display_unit), 2)
+                min_amount = st.number_input(
+                    f"Minimum amount ({display_unit})",
+                    min_value=0.0,
+                    max_value=amount_limit,
+                    value=0.0,
+                )
+                max_amount = st.number_input(
+                    f"Maximum amount ({display_unit})",
+                    min_value=0.0,
+                    max_value=amount_limit,
+                    value=amount_limit,
+                )
+            st.form_submit_button("Search drinks", icon=":material/search:")
+
+        amount_column = f"Amount ({display_unit})"
+        if not isinstance(date_range, (tuple, list)) or len(date_range) != 2:
+            st.info("Select both a start date and an end date to search.")
+            search_results = []
+        elif date_range[1] < date_range[0]:
+            st.error("The end date must be on or after the start date.")
+            search_results = []
+        elif min_amount > max_amount:
+            st.error("The minimum amount cannot exceed the maximum.")
+            search_results = []
+        else:
+            search_results = get_intake_entries(
+                current_user,
+                start_date=date_range[0].isoformat(),
+                end_date=date_range[1].isoformat(),
+                beverage_query=beverage_search,
+                beverage_type=(
+                    beverage_filter
+                    if beverage_filter != "All beverages"
+                    else None
+                ),
+                min_ml=(
+                    to_milliliters(min_amount, display_unit)
+                    if min_amount > 0
+                    else None
+                ),
+                max_ml=to_milliliters(max_amount, display_unit),
+                limit=2000,
             )
-            export_df = export_df.rename(columns={"Amount (ml)": amount_column})
+
+        if search_results:
+            export_df = pd.DataFrame(
+                [
+                    {
+                        "Date and time": entry["timestamp"],
+                        "Beverage": entry["beverage_type"],
+                        amount_column: from_milliliters(
+                            entry["intake_ml"], display_unit
+                        ),
+                        "Notes": entry["notes"],
+                    }
+                    for entry in search_results
+                ]
+            )
             st.download_button(
-                "Download history as CSV",
+                "Download filtered history as CSV",
                 export_df.to_csv(index=False).encode("utf-8"),
                 file_name=f"{current_user}_hydration_history.csv",
                 mime="text/csv",
                 width="content",
             )
-
             editor_df = pd.DataFrame(
                 {
-                    "Entry ID": history_df["Entry ID"].astype("int64"),
+                    "Entry ID": [entry["id"] for entry in search_results],
                     "Date and time": pd.to_datetime(
-                        history_df["Date and time"],
+                        [entry["timestamp"] for entry in search_results],
                         errors="coerce",
                     ),
-                    "Beverage": history_df["Beverage"].astype("string"),
-                    amount_column: history_df["Amount (ml)"].map(
-                        lambda value: from_milliliters(value, display_unit)
+                    "Beverage": pd.Series(
+                        [entry["beverage_type"] for entry in search_results],
+                        dtype="string",
                     ),
-                    "Delete": pd.Series(False, index=history_df.index, dtype="bool"),
+                    amount_column: [
+                        from_milliliters(entry["intake_ml"], display_unit)
+                        for entry in search_results
+                    ],
+                    "Notes": pd.Series(
+                        [entry["notes"] for entry in search_results],
+                        dtype="string",
+                    ),
+                    "Delete": pd.Series(
+                        [False] * len(search_results),
+                        dtype="bool",
+                    ),
                 }
             )
             edited_df = st.data_editor(
@@ -657,19 +934,17 @@ elif current_view == "History and trends":
                     amount_column: st.column_config.NumberColumn(
                         amount_column,
                         min_value=round(from_milliliters(1, display_unit), 1),
-                        max_value=round(from_milliliters(10000, display_unit), 1),
+                        max_value=amount_limit,
                         step=max(0.1, round(from_milliliters(50, display_unit), 1)),
                     ),
+                    "Notes": st.column_config.TextColumn("Notes"),
                     "Delete": st.column_config.CheckboxColumn("Delete"),
                 },
-                alt="Edit beverage, amount, or timestamp, or mark entries for deletion",
+                alt="Edit filtered drinks, add optional notes, or mark entries for deletion",
             )
 
             if st.button("Save history changes", width="stretch"):
-                originals = {
-                    int(row["Entry ID"]): row
-                    for _, row in history_df.iterrows()
-                }
+                originals = {entry["id"]: entry for entry in search_results}
                 delete_ids = []
                 updates = []
                 changed_count = 0
@@ -690,11 +965,14 @@ elif current_view == "History and trends":
                             display_unit,
                         )
                         beverage = str(edited_row["Beverage"]).strip()
+                        notes = "" if pd.isna(edited_row["Notes"]) else str(edited_row["Notes"]).strip()
                         if volume <= 0 or not beverage:
                             raise ValueError("Volume must be positive and beverage cannot be empty.")
+                        if len(notes) > 500:
+                            raise ValueError("Notes cannot exceed 500 characters.")
 
                         original_timestamp = pd.to_datetime(
-                            original["Date and time"],
+                            original["timestamp"],
                             errors="coerce",
                         )
                         original_timestamp_text = (
@@ -703,21 +981,23 @@ elif current_view == "History and trends":
                             else ""
                         )
                         if (
-                            volume != int(original["Amount (ml)"])
-                            or beverage != str(original["Beverage"])
+                            volume != int(original["intake_ml"])
+                            or beverage != str(original["beverage_type"])
                             or timestamp_text != original_timestamp_text
+                            or notes != original["notes"]
                         ):
                             updates.append(
-                                (entry_id, volume, beverage, timestamp_text)
+                                (entry_id, volume, beverage, timestamp_text, notes)
                             )
 
-                    for entry_id, volume, beverage, timestamp_text in updates:
+                    for entry_id, volume, beverage, timestamp_text, notes in updates:
                         if update_intake_entry(
                             entry_id,
                             current_user,
                             volume,
                             beverage,
                             timestamp_text,
+                            notes,
                         ):
                             changed_count += 1
                     deleted_count = delete_intake_entries(delete_ids, current_user)
@@ -729,7 +1009,7 @@ elif current_view == "History and trends":
                     )
                     st.rerun()
         else:
-            st.caption("Your logged drinks will appear here.")
+            st.caption("No drinks match these filters.")
 
 elif current_view == "Challenges":
     st.subheader("Private hydration challenges")
@@ -838,10 +1118,41 @@ elif current_view == "Challenges":
 
 else:
     st.subheader("Settings")
-    st.caption("Manage your profile, hydration target, and reminder schedule.")
+    st.caption("Manage your profile, accessibility, hydration target, and reminder schedule.")
     profile_col, reminder_col = st.columns(2, vertical_alignment="top")
 
     with profile_col:
+        with st.container(border=True):
+            st.markdown("#### Appearance and accessibility")
+            with st.form("appearance_settings_form"):
+                new_theme = st.selectbox(
+                    "Color theme",
+                    ["light", "dark"],
+                    index=["light", "dark"].index(appearance["theme"]),
+                    format_func=lambda value: value.capitalize(),
+                )
+                larger_text = st.toggle(
+                    "Larger text",
+                    value=appearance["larger_text"],
+                )
+                high_contrast = st.toggle(
+                    "Higher contrast",
+                    value=appearance["high_contrast"],
+                )
+                save_appearance = st.form_submit_button(
+                    "Save appearance settings",
+                    width="stretch",
+                )
+                if save_appearance:
+                    set_appearance_settings(
+                        current_user,
+                        new_theme,
+                        larger_text,
+                        high_contrast,
+                    )
+                    st.success("Appearance settings saved.")
+                    st.rerun()
+
         with st.container(border=True):
             st.markdown("#### Regional display")
             timezone_options = sorted(available_timezones())
@@ -1002,7 +1313,7 @@ else:
 
     with reminder_col:
         with st.container(border=True):
-            st.markdown("#### Email reminders")
+            st.markdown("#### Email and push reminders")
             reminder_settings = get_user_reminder_setting(current_user)
             if not user_email:
                 st.info(
@@ -1012,13 +1323,14 @@ else:
             with st.form("reminder_settings_form"):
                 if user_email:
                     reminder_enabled = st.checkbox(
-                        "Enable automated reminders",
+                        "Enable scheduled reminders",
                         value=bool(reminder_settings.get("enabled", True)),
+                        help="Applies to email and registered background push devices.",
                     )
                 else:
                     reminder_enabled = bool(reminder_settings.get("enabled", True))
                     st.caption(
-                        "Reminder preferences will take effect after an email address is added."
+                        "Email reminders require an address. This schedule also applies to enabled background push devices."
                     )
                 inactivity_hours = st.select_slider(
                     "Remind after inactivity",

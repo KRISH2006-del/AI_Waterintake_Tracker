@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException, Header, Depends
+from fastapi import FastAPI, HTTPException, Header, Depends, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, EmailStr
@@ -10,7 +10,7 @@ from src.database import (
     authenticate_user,
     log_water_intake,
     get_daily_intake,
-    get_intake_history,
+    get_intake_entries,
     get_daily_summary,
     get_user_profile,
     get_user_reminder_setting,
@@ -25,9 +25,12 @@ from src.database import (
     get_hydration_analytics,
     import_intake_records,
     delete_user_account,
+    save_push_subscription,
+    delete_push_subscription,
 )
 from src.notifier import send_hydration_email, email_reminder_manager
 from src.logger import log_message
+from src.push_notifications import get_public_key, is_allowed_push_endpoint
 
 app = FastAPI(title="HydroPulse AI - API", version="2.0")
 agent = WaterIntakeAgent()
@@ -72,6 +75,7 @@ class WaterIntakeRequest(BaseModel):
     beverage_type: Optional[str] = Field(default="Water", description="Type of beverage")
     timestamp: Optional[str] = None
     client_entry_id: Optional[str] = Field(default=None, min_length=1, max_length=80)
+    notes: Optional[str] = Field(default=None, max_length=500)
 
 class UserProfileRequest(BaseModel):
     user_id: str
@@ -99,6 +103,7 @@ class UpdateIntakeRequest(BaseModel):
     intake_ml: int = Field(gt=0)
     beverage_type: str = "Water"
     timestamp: str
+    notes: Optional[str] = Field(default=None, max_length=500)
 
 class BulkDeleteRequest(BaseModel):
     entry_ids: list[int]
@@ -107,10 +112,23 @@ class HealthImportEntry(BaseModel):
     intake_ml: int = Field(gt=0)
     timestamp: str
     beverage_type: Optional[str] = "Water"
+    client_entry_id: Optional[str] = Field(default=None, min_length=1, max_length=80)
+    notes: Optional[str] = Field(default=None, max_length=500)
 
 class HealthImportRequest(BaseModel):
     provider: str
     entries: list[HealthImportEntry]
+
+class PushSubscriptionKeys(BaseModel):
+    p256dh: str = Field(min_length=1, max_length=256)
+    auth: str = Field(min_length=1, max_length=128)
+
+class PushSubscriptionRequest(BaseModel):
+    endpoint: str = Field(min_length=1, max_length=2048)
+    keys: PushSubscriptionKeys
+
+class PushUnsubscribeRequest(BaseModel):
+    endpoint: str = Field(min_length=1, max_length=2048)
 
 @app.get("/health")
 async def health_endpoint():
@@ -181,6 +199,7 @@ async def log_water_intake_endpoint(request: WaterIntakeRequest, authenticated_u
             beverage_type=request.beverage_type,
             custom_timestamp=request.timestamp,
             client_entry_id=request.client_entry_id,
+            notes=request.notes or "",
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -205,6 +224,7 @@ async def log_water_intake_endpoint(request: WaterIntakeRequest, authenticated_u
         "user_id": request.user_id,
         "logged_ml": request.intake_ml,
         "beverage_type": request.beverage_type,
+        "notes": request.notes or "",
         "today_total_ml": today_total,
         "daily_goal_ml": daily_goal,
         "progress_percentage": round((today_total / daily_goal) * 100, 1) if daily_goal > 0 else 100,
@@ -261,19 +281,32 @@ async def get_daily_summary_endpoint(user_id: str, authenticated_user: str = Dep
 @app.get("/history/{user_id}")
 async def get_intake_history_endpoint(
     user_id: str,
-    limit: int = 50,
+    limit: int = Query(default=50, ge=1, le=5000),
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    beverage: str = "",
+    min_ml: Optional[int] = Query(default=None, ge=0),
+    max_ml: Optional[int] = Query(default=None, ge=0),
     authenticated_user: str = Depends(require_user),
 ):
     require_matching_user(user_id, authenticated_user)
-    history = get_intake_history(user_id, limit=limit)
+    try:
+        history = get_intake_entries(
+            user_id,
+            start_date=start_date,
+            end_date=end_date,
+            beverage_query=beverage,
+            min_ml=min_ml,
+            max_ml=max_ml,
+            limit=limit,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     log_message(f"Retrieved {len(history)} history records for user {user_id}")
     return {
         "user_id": user_id,
         "count": len(history),
-        "history": [
-            {"id": row[0], "intake_ml": row[1], "beverage_type": row[2], "timestamp": row[3]}
-            for row in history
-        ]
+        "history": history,
     }
 
 @app.post("/profile/")
@@ -358,6 +391,7 @@ async def update_entry_endpoint(
         update.intake_ml,
         update.beverage_type,
         update.timestamp,
+        update.notes,
     )
     if not success:
         raise HTTPException(status_code=404, detail="Entry not found or does not belong to user")
@@ -392,7 +426,7 @@ async def import_health_entries(
 ):
     require_matching_user(user_id, authenticated_user)
     provider = request.provider.strip().lower()
-    if provider not in {"apple_health", "google_health", "csv"}:
+    if provider not in {"apple_health", "google_health", "android_health_connect", "csv"}:
         raise HTTPException(status_code=400, detail="Unsupported health provider")
     try:
         result = import_intake_records(
@@ -402,6 +436,8 @@ async def import_health_entries(
                     "intake_ml": entry.intake_ml,
                     "beverage_type": entry.beverage_type,
                     "timestamp": entry.timestamp,
+                    "client_entry_id": entry.client_entry_id,
+                    "notes": entry.notes,
                 }
                 for entry in request.entries
             ],
@@ -409,6 +445,42 @@ async def import_health_entries(
     except (ValueError, KeyError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"status": "success", "provider": provider, **result}
+
+@app.get("/push/vapid-public-key")
+async def get_push_vapid_public_key():
+    public_key = get_public_key()
+    return {"configured": public_key is not None, "public_key": public_key}
+
+@app.post("/push/subscriptions")
+async def create_push_subscription(
+    request: PushSubscriptionRequest,
+    authenticated_user: str = Depends(require_user),
+):
+    if get_public_key() is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Background push is not configured on this server.",
+        )
+    if not is_allowed_push_endpoint(request.endpoint):
+        raise HTTPException(
+            status_code=400,
+            detail="Push subscription endpoint is not a supported browser push service.",
+        )
+    save_push_subscription(
+        authenticated_user,
+        request.endpoint,
+        request.keys.p256dh,
+        request.keys.auth,
+    )
+    return {"status": "success"}
+
+@app.delete("/push/subscriptions")
+async def remove_push_subscription(
+    request: PushUnsubscribeRequest,
+    authenticated_user: str = Depends(require_user),
+):
+    deleted = delete_push_subscription(authenticated_user, request.endpoint)
+    return {"status": "success", "deleted": deleted}
 
 @app.delete("/account/{user_id}")
 async def delete_account_endpoint(
