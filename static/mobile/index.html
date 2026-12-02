@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#0b5f75">
+    <meta name="description" content="Log hydration quickly, including when you are offline.">
+    <title>HydroPulse offline logger</title>
+    <link rel="manifest" href="./manifest.json?v=4">
+    <link rel="icon" href="./icon.svg?v=4" type="image/svg+xml">
+    <link rel="stylesheet" href="./app.css?v=4">
+    <script defer src="./app.js?v=4"></script>
+  </head>
+  <body>
+    <main>
+      <header class="page-header">
+        <p class="eyebrow">HydroPulse AI</p>
+        <h1>Offline drink logger</h1>
+        <p>Log drinks now. Pending entries sync when this device is back online.</p>
+      </header>
+
+      <section id="login-panel" class="panel">
+        <h2>Sign in</h2>
+        <p>Your sign-in token is saved on this device so queued entries can sync later.</p>
+        <form id="login-form">
+          <label for="username">Username</label>
+          <input id="username" name="username" autocomplete="username" required>
+          <label for="password">Password</label>
+          <input id="password" name="password" type="password" autocomplete="current-password" required>
+          <button type="submit">Sign in</button>
+        </form>
+      </section>
+
+      <section id="logger-panel" class="panel" hidden>
+        <div class="account-row">
+          <p>Signed in as <strong id="account-name"></strong></p>
+          <button id="sign-out" class="secondary-button" type="button">Sign out</button>
+        </div>
+        <p id="connection-status" role="status" aria-live="polite"></p>
+        <p id="queue-status" role="status" aria-live="polite"></p>
+        <div class="goal-card">
+          <p>Today's progress</p>
+          <strong id="progress-value">Sign in to load progress</strong>
+          <progress id="progress-bar" max="100" value="0"></progress>
+        </div>
+        <h2>Quick water log</h2>
+        <div class="quick-actions">
+          <button type="button" data-amount="150">150 ml</button>
+          <button type="button" data-amount="250">250 ml</button>
+          <button type="button" data-amount="500">500 ml</button>
+          <button type="button" data-amount="750">750 ml</button>
+        </div>
+        <form id="custom-form">
+          <label for="custom-amount">Custom amount (ml)</label>
+          <div class="input-row">
+            <input id="custom-amount" type="number" min="50" max="2500" step="50" value="250" required>
+            <button type="submit">Log drink</button>
+          </div>
+        </form>
+        <button id="enable-notifications" class="secondary-button" type="button">
+          Allow browser notifications
+        </button>
+        <p id="notification-status" class="small-print" role="status" aria-live="polite"></p>
+        <p class="small-print">
+          Browser reminders run only while this app is open and visible. Background push is not enabled.
+        </p>
+      </section>
+      <p id="message" role="status" aria-live="polite"></p>
+    </main>
+  </body>
+</html>

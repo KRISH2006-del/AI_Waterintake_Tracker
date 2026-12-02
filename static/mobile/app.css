@@ -1,0 +1,168 @@
+:root {
+  color-scheme: light;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: #172b35;
+  background: #f3f7f8;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+}
+
+main {
+  width: min(100% - 32px, 620px);
+  margin: 32px auto;
+}
+
+.page-header {
+  margin-bottom: 24px;
+}
+
+.eyebrow {
+  color: #0b5f75;
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+h1 {
+  margin: 8px 0;
+  font-size: clamp(1.8rem, 8vw, 2.6rem);
+}
+
+h2 {
+  margin-top: 0;
+  font-size: 1.2rem;
+}
+
+.panel,
+.goal-card {
+  border: 1px solid #d5e0e4;
+  border-radius: 14px;
+  background: #fff;
+  padding: 20px;
+  margin: 16px 0;
+}
+
+label {
+  display: block;
+  margin: 14px 0 6px;
+  font-weight: 600;
+}
+
+input {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid #9aadb5;
+  border-radius: 8px;
+  font: inherit;
+}
+
+button {
+  min-height: 44px;
+  padding: 10px 14px;
+  border: 0;
+  border-radius: 8px;
+  background: #0b5f75;
+  color: #fff;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+button:focus-visible,
+input:focus-visible {
+  outline: 3px solid #f0a53a;
+  outline-offset: 2px;
+}
+
+#login-form > button {
+  width: 100%;
+  margin-top: 18px;
+}
+
+.secondary-button {
+  background: #e6f0f3;
+  color: #124656;
+}
+
+.account-row,
+.input-row {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.account-row p {
+  margin-top: 0;
+}
+
+.input-row input {
+  flex: 1;
+}
+
+.quick-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.goal-card p {
+  margin: 0 0 6px;
+  color: #526771;
+}
+
+.goal-card strong {
+  display: block;
+  margin-bottom: 10px;
+  font-size: 1.25rem;
+}
+
+progress {
+  width: 100%;
+  height: 12px;
+  accent-color: #0b7893;
+}
+
+#enable-notifications {
+  width: 100%;
+  margin-top: 18px;
+}
+
+.small-print {
+  color: #526771;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+#message {
+  min-height: 1.5em;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+@media (max-width: 420px) {
+  main {
+    width: min(100% - 20px, 620px);
+    margin: 20px auto;
+  }
+
+  .panel,
+  .goal-card {
+    padding: 16px;
+  }
+
+  .account-row {
+    align-items: start;
+  }
+}
