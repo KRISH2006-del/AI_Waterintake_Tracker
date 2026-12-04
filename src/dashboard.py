@@ -482,9 +482,6 @@ if current_view == "Today":
                             intake_ml=amount,
                             total_daily_ml=updated_total,
                             daily_goal_ml=daily_goal,
-                            beverage_type="Water",
-                            recent_context=f"Today's intake is {updated_total} ml.",
-                            health_context=profile.get("health_notes", ""),
                             display_unit=display_unit,
                             timezone_name=profile.get("timezone", "UTC"),
                         )
@@ -534,9 +531,6 @@ if current_view == "Today":
                         intake_ml=custom_intake_ml,
                         total_daily_ml=updated_total,
                         daily_goal_ml=daily_goal,
-                        beverage_type=beverage_choice,
-                        recent_context=f"Today's intake is {updated_total} ml.",
-                        health_context=profile.get("health_notes", ""),
                         display_unit=display_unit,
                         timezone_name=profile.get("timezone", "UTC"),
                     )
@@ -567,9 +561,6 @@ if current_view == "Today":
                     intake_ml=0,
                     total_daily_ml=today_intake,
                     daily_goal_ml=daily_goal,
-                    beverage_type="Water",
-                    recent_context=f"Today's intake is {today_intake} ml.",
-                    health_context=profile.get("health_notes", ""),
                     display_unit=display_unit,
                     timezone_name=profile.get("timezone", "UTC"),
                 )

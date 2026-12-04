@@ -211,7 +211,6 @@ async def log_water_intake_endpoint(request: WaterIntakeRequest, authenticated_u
         intake_ml=request.intake_ml,
         total_daily_ml=today_total,
         daily_goal_ml=daily_goal,
-        beverage_type=request.beverage_type,
         display_unit=profile.get("display_unit", "ml"),
         timezone_name=profile.get("timezone") or "UTC",
     )
@@ -262,7 +261,6 @@ async def get_daily_summary_endpoint(user_id: str, authenticated_user: str = Dep
         intake_ml=0,
         total_daily_ml=today_total,
         daily_goal_ml=daily_goal,
-        beverage_type="Water",
         display_unit=profile.get("display_unit", "ml"),
         timezone_name=profile.get("timezone") or "UTC",
     )

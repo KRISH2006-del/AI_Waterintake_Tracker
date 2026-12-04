@@ -125,7 +125,7 @@ The application reads configuration from `.env`:
 
 ### AI coaching
 
-AI coaching attempts to use the configured Ollama model and falls back to built-in guidance if Ollama is unavailable. To enable it locally, install and start Ollama, then download the configured model:
+AI coaching calculates intake progress in the application and asks the configured Ollama model only to select an approved supportive tone. Only prewritten messages are shown; unexpected model output or model errors use deterministic progress text instead. The coach does not generate medical advice or set hydration targets. To enable it locally, install and start Ollama, then download the configured model:
 
 ```bash
 ollama pull qwen2.5:1.5b

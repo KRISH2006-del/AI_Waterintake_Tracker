@@ -21,8 +21,8 @@ def get_model():
             model_name = os.getenv("OLLAMA_MODEL", "qwen2.5:1.5b")
             _model = ChatOllama(
                 model=model_name,
-                temperature=0.5,
-                num_predict=256,
+                temperature=0.1,
+                num_predict=16,
                 timeout=10.0
             )
         except Exception as e:
@@ -31,6 +31,12 @@ def get_model():
     return _model
 
 class WaterIntakeAgent:
+    _APPROVED_MESSAGES = {
+        "encouraging": "Nice work keeping track of your intake today.",
+        "neutral": "Thanks for checking in and recording your intake.",
+        "gentle": "Keep logging at a pace that feels comfortable.",
+    }
+
     def __init__(self):
         self.history = []
 
@@ -46,119 +52,78 @@ class WaterIntakeAgent:
 
     def _rule_based_fallback(
         self,
-        intake_ml: int,
         total_daily_ml: int,
         daily_goal_ml: int,
-        time_of_day: str,
-        beverage_type: str,
         display_unit: str,
     ) -> str:
-        """Clinically sound, context-aware rule-based feedback when Ollama is unavailable."""
+        """Return deterministic progress information without medical advice."""
         pct = round((total_daily_ml / daily_goal_ml) * 100) if daily_goal_ml > 0 else 100
         remaining = max(0, daily_goal_ml - total_daily_ml)
-
-        bev_phrase = (
-            f" (+{format_volume(intake_ml, display_unit)} {beverage_type.lower()})"
-            if intake_ml > 0
-            else ""
-        )
-
+        total = format_volume(total_daily_ml, display_unit)
+        goal = format_volume(daily_goal_ml, display_unit)
         if total_daily_ml >= daily_goal_ml:
-            return (
-                f"Fantastic achievement!{bev_phrase} You've reached "
-                f"{format_volume(total_daily_ml, display_unit)}, hitting "
-                f"100% of your {format_volume(daily_goal_ml, display_unit)} daily hydration goal. "
-                "Maintain steady sips if you're active!"
-            )
-        elif pct >= 75:
-            return (
-                f"Great work!{bev_phrase} You have reached "
-                f"{format_volume(total_daily_ml, display_unit)} ({pct}% of your "
-                f"{format_volume(daily_goal_ml, display_unit)} target). Just "
-                f"{format_volume(remaining, display_unit)} remaining to meet your goal for today."
-            )
-        elif pct >= 40:
-            return (
-                f"Steady progress!{bev_phrase} You are at "
-                f"{format_volume(total_daily_ml, display_unit)} ({pct}% of "
-                f"{format_volume(daily_goal_ml, display_unit)}). "
-                f"Keep a water bottle within reach to stay consistent throughout this {time_of_day}."
-            )
-        else:
-            if time_of_day in ("evening", "night"):
-                return (
-                    f"Heads up!{bev_phrase} You're currently at "
-                    f"{format_volume(total_daily_ml, display_unit)} ({pct}% of "
-                    f"{format_volume(daily_goal_ml, display_unit)} target). "
-                    f"Drink a glass or two now to replenish, but avoid excessive chugging right before sleep to preserve sleep quality."
-                )
-            else:
-                return (
-                    f"Good start!{bev_phrase} You have logged "
-                    f"{format_volume(total_daily_ml, display_unit)} ({pct}% of "
-                    f"{format_volume(daily_goal_ml, display_unit)} target). "
-                    f"Try to drink a glass every 1 to 2 hours during the {time_of_day} to stay on track."
-                )
+            return f"You've met your personal daily target: {total} recorded against {goal}."
+        return (
+            f"You've recorded {total}, {pct}% of your personal daily target "
+            f"of {goal}; {format_volume(remaining, display_unit)} remains."
+        )
 
     def analyze_intake(
         self,
         intake_ml: int,
         total_daily_ml: int = None,
         daily_goal_ml: int = 2500,
-        beverage_type: str = "Water",
-        recent_context: str = "",
-        health_context: str = "",
         display_unit: str = "ml",
         timezone_name: str = "UTC",
     ) -> str:
         """
-        Analyzes hydration status with cumulative daily intake, targets, beverage type, and time-of-day awareness.
+        Summarizes verified progress and adds an allowlisted supportive acknowledgment.
         """
         if total_daily_ml is None:
             total_daily_ml = intake_ml
 
         now = datetime.now(ZoneInfo(timezone_name))
         time_of_day = self._get_time_of_day(now.hour)
-        current_time_str = now.strftime('%I:%M %p')
         pct = round((total_daily_ml / daily_goal_ml) * 100) if daily_goal_ml > 0 else 100
-        remaining = max(0, daily_goal_ml - total_daily_ml)
+        progress_band = (
+            "goal_met" if total_daily_ml >= daily_goal_ml
+            else "close_to_goal" if pct >= 75
+            else "making_progress" if pct >= 40
+            else "getting_started"
+        )
 
-        prompt = f"""You are an encouraging, intelligent personal hydration coach.
-A user just logged:
-- Beverage consumed now: {intake_ml} ml of {beverage_type}
-- Total consumed so far today: {total_daily_ml} ml
-- Daily target goal: {daily_goal_ml} ml ({pct}% achieved, {remaining} ml remaining)
-- Display all amounts as {display_unit}, converting from milliliters as needed.
-- Current time: {current_time_str} ({time_of_day})
-- Recent hydration context: {recent_context or "Not available"}
-- Personal health considerations: {health_context or "None supplied"}
-
-Provide a friendly, personalized 2-to-3 sentence evaluation. 
-Evaluate their pace relative to the time of day ({time_of_day}), whether they need to catch up or maintain pace, and give one actionable hydration tip.
-Keep your response concise and encouraging. Do not use any emojis or bullet points.
-Do not diagnose or prescribe medication. Base advice on general hydration guidance.
+        prompt = f"""Choose the best tone for a brief hydration-tracking acknowledgment.
+Verified context: progress band={progress_band}; local time of day={time_of_day}.
+Return exactly one key from this allowlist: encouraging, neutral, gentle.
+Do not return prose, numbers, health advice, diagnoses, targets, or any other content.
 """
 
         model = get_model()
         if model is not None:
             try:
                 from langchain_core.messages import HumanMessage
-                messages = [HumanMessage(content=prompt)]
-                response = model.invoke(messages)
-                content = response.content.strip()
-                if content:
-                    self.history.append((intake_ml, content))
-                    return content
+                response = model.invoke([HumanMessage(content=prompt)])
+                content = response.content
+                if isinstance(content, str):
+                    message_key = content.strip().lower()
+                    if message_key in self._APPROVED_MESSAGES:
+                        progress_summary = self._rule_based_fallback(
+                            total_daily_ml,
+                            daily_goal_ml,
+                            display_unit,
+                        )
+                        analysis = f"{progress_summary} {self._APPROVED_MESSAGES[message_key]}"
+                        self.history.append((intake_ml, analysis))
+                        return analysis
+                logger.warning(
+                    "Hydration coach returned an unapproved response; using deterministic guidance."
+                )
             except Exception as e:
                 logger.warning(f"Ollama invocation failed ({e}), falling back to smart rule engine.")
 
-        # Resilient fallback
         analysis = self._rule_based_fallback(
-            intake_ml,
             total_daily_ml,
             daily_goal_ml,
-            time_of_day,
-            beverage_type,
             display_unit,
         )
         self.history.append((intake_ml, analysis))
@@ -170,6 +135,5 @@ if __name__ == "__main__":
         intake_ml=250,
         total_daily_ml=1500,
         daily_goal_ml=2500,
-        beverage_type="Water"
     )
     print("AI Analysis:\n", analysis)
