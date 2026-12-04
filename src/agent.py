@@ -1,5 +1,6 @@
 import os
 import logging
+import re
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from dotenv import load_dotenv
@@ -22,7 +23,7 @@ def get_model():
             _model = ChatOllama(
                 model=model_name,
                 temperature=0.1,
-                num_predict=16,
+                num_predict=64,
                 timeout=10.0
             )
         except Exception as e:
@@ -31,11 +32,29 @@ def get_model():
     return _model
 
 class WaterIntakeAgent:
-    _APPROVED_MESSAGES = {
-        "encouraging": "Nice work keeping track of your intake today.",
-        "neutral": "Thanks for checking in and recording your intake.",
-        "gentle": "Keep logging at a pace that feels comfortable.",
-    }
+    _SAFE_MESSAGE_CHARACTERS = re.compile(r"[A-Za-z][A-Za-z ,;'.!?-]*")
+    _TRACKING_TERMS = re.compile(
+        r"\b(?:log(?:ged|ging)?|track(?:ed|ing)?|record(?:ed|ing)?|intake|check-in)\b",
+        re.IGNORECASE,
+    )
+    _UNSAFE_TERMS = re.compile(
+        r"\b(?:"
+        r"achiev\w*|ahead|advice|advise|behind|blood|body|calorie|close|condition|"
+        r"consum\w*|cure|dehydrat\w*|drink\w*|"
+        r"diagnos\w*|disease|doctor|electrolyte|energy|exercise|feel\w*|"
+        r"fluid|glass(?:es)?|goal|guarantee|health|heart|help|improv\w*|illness|"
+        r"kidney|liter|litre|medic\w*|milliliter|millilitre|ml|must|need|"
+        r"ounce|oz|prescri\w*|progress|recommend\w*|reduce|remain\w*|should|"
+        r"sip\w*|sleep|succeed\w*|success|suggest\w*|symptom|treat\w*|"
+        r"cup|target|wellness|wellbeing|water|weight|will|hydr\w*"
+        r")\b",
+        re.IGNORECASE,
+    )
+    _NUMBER_WORDS = re.compile(
+        r"\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|"
+        r"eleven|twelve|hundred|thousand|first|second|third|couple|several|dozen)\b",
+        re.IGNORECASE,
+    )
 
     def __init__(self):
         self.history = []
@@ -68,6 +87,27 @@ class WaterIntakeAgent:
             f"of {goal}; {format_volume(remaining, display_unit)} remains."
         )
 
+    @classmethod
+    def _validate_generated_message(cls, content: object) -> str | None:
+        if not isinstance(content, str):
+            return None
+
+        message = content.strip()
+        words = message.split()
+        if (
+            not 5 <= len(words) <= 24
+            or len(message) > 180
+            or cls._SAFE_MESSAGE_CHARACTERS.fullmatch(message) is None
+            or re.search(r"\d", message)
+            or cls._NUMBER_WORDS.search(message)
+            or cls._UNSAFE_TERMS.search(message)
+            or cls._TRACKING_TERMS.search(message) is None
+            or message.count(".") + message.count("!") > 1
+            or not message.endswith((".", "!"))
+        ):
+            return None
+        return message
+
     def analyze_intake(
         self,
         intake_ml: int,
@@ -77,7 +117,7 @@ class WaterIntakeAgent:
         timezone_name: str = "UTC",
     ) -> str:
         """
-        Summarizes verified progress and adds an allowlisted supportive acknowledgment.
+        Summarizes verified progress and adds validated, non-medical encouragement.
         """
         if total_daily_ml is None:
             total_daily_ml = intake_ml
@@ -92,10 +132,11 @@ class WaterIntakeAgent:
             else "getting_started"
         )
 
-        prompt = f"""Choose the best tone for a brief hydration-tracking acknowledgment.
-Verified context: progress band={progress_band}; local time of day={time_of_day}.
-Return exactly one key from this allowlist: encouraging, neutral, gentle.
-Do not return prose, numbers, health advice, diagnoses, targets, or any other content.
+        prompt = f"""Write one natural, friendly sentence encouraging the user to keep tracking their intake.
+Verified context for tone only: progress band={progress_band}; local time of day={time_of_day}.
+Discuss logging or tracking only. Do not state or infer health conditions, physical effects,
+medical facts, quantities, schedules, goals, or advice. Do not include numbers, units, emojis,
+lists, markdown, or a second sentence. Return only the sentence.
 """
 
         model = get_model()
@@ -103,23 +144,21 @@ Do not return prose, numbers, health advice, diagnoses, targets, or any other co
             try:
                 from langchain_core.messages import HumanMessage
                 response = model.invoke([HumanMessage(content=prompt)])
-                content = response.content
-                if isinstance(content, str):
-                    message_key = content.strip().lower()
-                    if message_key in self._APPROVED_MESSAGES:
-                        progress_summary = self._rule_based_fallback(
-                            total_daily_ml,
-                            daily_goal_ml,
-                            display_unit,
-                        )
-                        analysis = f"{progress_summary} {self._APPROVED_MESSAGES[message_key]}"
-                        self.history.append((intake_ml, analysis))
-                        return analysis
+                generated_message = self._validate_generated_message(response.content)
+                if generated_message is not None:
+                    progress_summary = self._rule_based_fallback(
+                        total_daily_ml,
+                        daily_goal_ml,
+                        display_unit,
+                    )
+                    analysis = f"{progress_summary} {generated_message}"
+                    self.history.append((intake_ml, analysis))
+                    return analysis
                 logger.warning(
-                    "Hydration coach returned an unapproved response; using deterministic guidance."
+                    "Hydration coach returned an unsafe or out-of-scope response; using deterministic guidance."
                 )
             except Exception as e:
-                logger.warning(f"Ollama invocation failed ({e}), falling back to smart rule engine.")
+                logger.warning(f"Ollama invocation failed ({e}), falling back to deterministic guidance.")
 
         analysis = self._rule_based_fallback(
             total_daily_ml,

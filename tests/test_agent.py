@@ -18,8 +18,8 @@ class StubModel:
         return SimpleNamespace(content=self.content)
 
 
-def test_coach_uses_only_allowlisted_message_and_verified_progress(monkeypatch):
-    model = StubModel("encouraging")
+def test_coach_combines_verified_progress_with_natural_validated_message(monkeypatch):
+    model = StubModel("Nice work keeping your intake log up to date.")
     monkeypatch.setattr(agent_module, "get_model", lambda: model)
 
     result = WaterIntakeAgent().analyze_intake(
@@ -30,11 +30,11 @@ def test_coach_uses_only_allowlisted_message_and_verified_progress(monkeypatch):
 
     assert result == (
         "You've recorded 500 ml, 25% of your personal daily target of 2,000 ml; "
-        "1,500 ml remains. Nice work keeping track of your intake today."
+        "1,500 ml remains. Nice work keeping your intake log up to date."
     )
     assert "progress band=getting_started" in model.prompt
     assert "500" not in model.prompt
-    assert "health advice" in model.prompt
+    assert "health conditions" in model.prompt
 
 
 @pytest.mark.parametrize(
@@ -42,7 +42,9 @@ def test_coach_uses_only_allowlisted_message_and_verified_progress(monkeypatch):
     [
         "You should drink 2,000 ml immediately.",
         "You are dehydrated.",
-        "Here is an encouraging response.",
+        "Your tracking will improve your health.",
+        "The weather is beautiful today.",
+        "Here is an encouraging response. This is a second sentence.",
         "",
         None,
     ],
@@ -62,6 +64,7 @@ def test_unapproved_model_output_uses_deterministic_fallback(monkeypatch, model_
     )
     assert "dehydrated" not in result
     assert "immediately" not in result
+    assert "weather" not in result
 
 
 def test_model_failure_uses_deterministic_fallback(monkeypatch):
