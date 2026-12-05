@@ -7,22 +7,117 @@ import base64
 import hmac
 import json
 import time
-import hashlib
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from dotenv import load_dotenv
 from src.units import VALID_DISPLAY_UNITS, validate_timezone
 
+try:
+    import psycopg
+    DB_INTEGRITY_ERRORS = (sqlite3.IntegrityError, psycopg.IntegrityError)
+    DB_OPERATIONAL_ERRORS = (sqlite3.OperationalError, psycopg.Error)
+except ImportError:
+    psycopg = None
+    DB_INTEGRITY_ERRORS = (sqlite3.IntegrityError,)
+    DB_OPERATIONAL_ERRORS = (sqlite3.OperationalError,)
+
 load_dotenv()
 
 # Read from env if available, falling back to local database
-raw_db_url = os.getenv("DATABASE_URL", "water_tracker.db")
-if "///" in raw_db_url:
+raw_db_url = os.getenv("DATABASE_URL", "water_tracker.db").strip()
+if raw_db_url.startswith(("postgres://", "postgresql://")):
+    DB_NAME = raw_db_url
+elif "///" in raw_db_url:
     DB_NAME = raw_db_url.split("///")[-1]
 else:
     DB_NAME = raw_db_url or "water_tracker.db"
 
+
+def _is_postgres() -> bool:
+    return DB_NAME.startswith(("postgres://", "postgresql://"))
+
+
+def _translate_qmarks(sql: str) -> str:
+    """Convert SQLite '?' placeholders to PostgreSQL '%s' outside string literals."""
+    out = []
+    in_single_quote = False
+    i = 0
+    while i < len(sql):
+        ch = sql[i]
+        if ch == "'":
+            out.append(ch)
+            if in_single_quote and i + 1 < len(sql) and sql[i + 1] == "'":
+                out.append("'")
+                i += 1
+            else:
+                in_single_quote = not in_single_quote
+        elif ch == "?" and not in_single_quote:
+            out.append("%s")
+        else:
+            out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+class _PostgresCursor:
+    def __init__(self, cursor):
+        self._cursor = cursor
+
+    def execute(self, sql: str, params=None):
+        pg_sql = _translate_qmarks(sql)
+        if params is None:
+            self._cursor.execute(pg_sql)
+        else:
+            self._cursor.execute(pg_sql, params)
+        return self
+
+    def executemany(self, sql: str, seq_of_params):
+        pg_sql = _translate_qmarks(sql)
+        self._cursor.executemany(pg_sql, seq_of_params)
+        return self
+
+    def fetchone(self):
+        return self._cursor.fetchone()
+
+    def fetchall(self):
+        return self._cursor.fetchall()
+
+    @property
+    def rowcount(self):
+        return self._cursor.rowcount
+
+    @property
+    def description(self):
+        return self._cursor.description
+
+
+class _PostgresConnection:
+    def __init__(self, dsn: str):
+        if psycopg is None:
+            raise RuntimeError(
+                "psycopg is required for PostgreSQL DATABASE_URL connections."
+            )
+        kwargs = {}
+        if "sslmode=" not in dsn:
+            kwargs["sslmode"] = "require"
+        self._conn = psycopg.connect(dsn, **kwargs)
+
+    def cursor(self):
+        return _PostgresCursor(self._conn.cursor())
+
+    def commit(self):
+        self._conn.commit()
+
+    def rollback(self):
+        self._conn.rollback()
+
+    def close(self):
+        self._conn.close()
+
+
 def get_connection():
+    if _is_postgres():
+        return _PostgresConnection(DB_NAME)
     return sqlite3.connect(DB_NAME)
 
 def _hash_password(password: str, salt: str = None) -> tuple[str, str]:
@@ -112,44 +207,47 @@ def calculate_personalized_goal(
     return max(500, min(8000, int(base + activity_boost + climate_boost + exercise_boost)))
 
 def create_table():
+    is_pg = _is_postgres()
+    id_col = "SERIAL PRIMARY KEY" if is_pg else "INTEGER PRIMARY KEY AUTOINCREMENT"
+    ts_col = "TEXT" if is_pg else "DATETIME"
     conn = get_connection()
     cursor = conn.cursor()
     
     # Users table for authentication and email storage
-    cursor.execute('''
+    cursor.execute(f'''
         CREATE TABLE IF NOT EXISTS users (
             username TEXT PRIMARY KEY,
             password_hash TEXT NOT NULL,
             salt TEXT NOT NULL,
             email TEXT,
-            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            created_at {ts_col} DEFAULT CURRENT_TIMESTAMP
         )
     ''')
 
     # Primary water intake table
-    cursor.execute('''
+    cursor.execute(f'''
         CREATE TABLE IF NOT EXISTS water_intake (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            id {id_col},
             user_id TEXT NOT NULL,
             intake_ml INTEGER NOT NULL,
             beverage_type TEXT DEFAULT 'Water',
-            timestamp DATETIME DEFAULT CURRENT_TIMESTAMP,
+            timestamp {ts_col} DEFAULT CURRENT_TIMESTAMP,
             client_entry_id TEXT,
             notes TEXT DEFAULT ''
         )
     ''')
 
     # Email dispatch logs table
-    cursor.execute('''
+    cursor.execute(f'''
         CREATE TABLE IF NOT EXISTS email_logs (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            id {id_col},
             user_id TEXT NOT NULL,
             recipient_email TEXT NOT NULL,
             subject TEXT NOT NULL,
             body TEXT,
             status TEXT NOT NULL,
             error_message TEXT,
-            timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
+            timestamp {ts_col} DEFAULT CURRENT_TIMESTAMP
         )
     ''')
 
@@ -162,24 +260,24 @@ def create_table():
     ''')
 
     # Persistent reminder automation settings table
-    cursor.execute('''
+    cursor.execute(f'''
         CREATE TABLE IF NOT EXISTS reminder_settings (
             user_id TEXT PRIMARY KEY,
             enabled INTEGER DEFAULT 1,
             inactivity_hours REAL DEFAULT 2.0,
-            last_sent DATETIME,
+            last_sent {ts_col},
             wake_hour INTEGER DEFAULT 7,
             sleep_hour INTEGER DEFAULT 22,
             weekday_start TEXT,
             weekday_end TEXT,
-            snooze_until DATETIME,
+            snooze_until {ts_col},
             travel_mode INTEGER DEFAULT 0,
-            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            updated_at {ts_col} DEFAULT CURRENT_TIMESTAMP
         )
     ''')
 
     # User profiles table (stores daily goal and optional body metrics)
-    cursor.execute('''
+    cursor.execute(f'''
         CREATE TABLE IF NOT EXISTS user_profiles (
             user_id TEXT PRIMARY KEY,
             daily_goal_ml INTEGER DEFAULT 2500,
@@ -192,7 +290,7 @@ def create_table():
             health_notes TEXT,
             timezone TEXT,
             display_unit TEXT DEFAULT 'ml',
-            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            updated_at {ts_col} DEFAULT CURRENT_TIMESTAMP
         )
     ''')
 
@@ -204,26 +302,26 @@ def create_table():
             high_contrast INTEGER NOT NULL DEFAULT 0
         )
     ''')
-    cursor.execute('''
+    cursor.execute(f'''
         CREATE TABLE IF NOT EXISTS push_subscriptions (
             user_id TEXT NOT NULL,
             endpoint TEXT NOT NULL,
             p256dh TEXT NOT NULL,
             auth TEXT NOT NULL,
-            last_sent DATETIME,
+            last_sent {ts_col},
             PRIMARY KEY (user_id, endpoint)
         )
     ''')
 
-    cursor.execute('''
+    cursor.execute(f'''
         CREATE TABLE IF NOT EXISTS hydration_challenges (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            id {id_col},
             name TEXT NOT NULL,
             creator_user_id TEXT NOT NULL,
             invite_code TEXT NOT NULL UNIQUE,
             start_date TEXT NOT NULL,
             duration_days INTEGER NOT NULL,
-            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            created_at {ts_col} DEFAULT CURRENT_TIMESTAMP
         )
     ''')
     cursor.execute('''
@@ -236,16 +334,18 @@ def create_table():
         )
     ''')
 
+    add_col = "ADD COLUMN IF NOT EXISTS" if is_pg else "ADD COLUMN"
+
     # Schema migration: ensure beverage_type exists
     try:
-        cursor.execute("ALTER TABLE water_intake ADD COLUMN beverage_type TEXT DEFAULT 'Water'")
-    except sqlite3.OperationalError:
+        cursor.execute(f"ALTER TABLE water_intake {add_col} beverage_type TEXT DEFAULT 'Water'")
+    except DB_OPERATIONAL_ERRORS:
         pass
 
     # Schema migration: ensure email exists in users table
     try:
-        cursor.execute("ALTER TABLE users ADD COLUMN email TEXT")
-    except sqlite3.OperationalError:
+        cursor.execute(f"ALTER TABLE users {add_col} email TEXT")
+    except DB_OPERATIONAL_ERRORS:
         pass
 
     reminder_columns = {
@@ -253,13 +353,13 @@ def create_table():
         "sleep_hour": "INTEGER DEFAULT 22",
         "weekday_start": "TEXT",
         "weekday_end": "TEXT",
-        "snooze_until": "DATETIME",
+        "snooze_until": ts_col,
         "travel_mode": "INTEGER DEFAULT 0",
     }
     for column, column_type in reminder_columns.items():
         try:
-            cursor.execute(f"ALTER TABLE reminder_settings ADD COLUMN {column} {column_type}")
-        except sqlite3.OperationalError:
+            cursor.execute(f"ALTER TABLE reminder_settings {add_col} {column} {column_type}")
+        except DB_OPERATIONAL_ERRORS:
             pass
 
     profile_columns = {
@@ -273,17 +373,17 @@ def create_table():
     }
     for column, column_type in profile_columns.items():
         try:
-            cursor.execute(f"ALTER TABLE user_profiles ADD COLUMN {column} {column_type}")
-        except sqlite3.OperationalError:
+            cursor.execute(f"ALTER TABLE user_profiles {add_col} {column} {column_type}")
+        except DB_OPERATIONAL_ERRORS:
             pass
 
     try:
-        cursor.execute("ALTER TABLE water_intake ADD COLUMN client_entry_id TEXT")
-    except sqlite3.OperationalError:
+        cursor.execute(f"ALTER TABLE water_intake {add_col} client_entry_id TEXT")
+    except DB_OPERATIONAL_ERRORS:
         pass
     try:
-        cursor.execute("ALTER TABLE water_intake ADD COLUMN notes TEXT DEFAULT ''")
-    except sqlite3.OperationalError:
+        cursor.execute(f"ALTER TABLE water_intake {add_col} notes TEXT DEFAULT ''")
+    except DB_OPERATIONAL_ERRORS:
         pass
     cursor.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_water_intake_client_entry "
@@ -449,16 +549,22 @@ def log_water_intake(
     timestamp = _normalize_user_timestamp(
         custom_timestamp, profile.get("timezone") or "UTC"
     )
+    is_pg = _is_postgres()
     conn = get_connection()
     cursor = conn.cursor()
-    cursor.execute(
-        '''
-        INSERT OR IGNORE INTO water_intake
+    insert_sql = '''
+        INSERT INTO water_intake
             (user_id, intake_ml, beverage_type, timestamp, client_entry_id, notes)
         VALUES (?, ?, ?, ?, ?, ?)
-        ''',
+        ON CONFLICT DO NOTHING
+    '''
+    if is_pg:
+        insert_sql += " RETURNING id"
+    cursor.execute(
+        insert_sql,
         (user_id, intake_ml, beverage_type, timestamp, client_entry_id, notes),
     )
+    inserted_row = cursor.fetchone() if is_pg else None
     if client_entry_id and cursor.rowcount == 0:
         cursor.execute(
             "SELECT id FROM water_intake WHERE user_id = ? AND client_entry_id = ?",
@@ -470,7 +576,7 @@ def log_water_intake(
             return int(existing[0])
         raise sqlite3.IntegrityError("Could not save intake entry.")
     conn.commit()
-    inserted_id = cursor.lastrowid
+    inserted_id = int(inserted_row[0]) if is_pg else cursor.lastrowid
     conn.close()
     return inserted_id
 
@@ -559,7 +665,7 @@ def get_daily_intake(
     cursor = conn.cursor()
     cursor.execute('''
         SELECT COALESCE(SUM(intake_ml), 0) FROM water_intake
-        WHERE user_id = ? AND (timestamp LIKE ? || '%' OR date(timestamp) = ?)
+        WHERE user_id = ? AND (timestamp LIKE ? || '%' OR substr(timestamp, 1, 10) = ?)
     ''', (user_id, date_str, date_str))
     result = cursor.fetchone()
     conn.close()
@@ -1144,15 +1250,20 @@ def get_system_setting(key: str, default: str = "") -> str:
 
 def log_email_dispatch(user_id: str, recipient: str, subject: str, body: str, status: str, error_message: str = None) -> int:
     """Record an email dispatch attempt."""
+    is_pg = _is_postgres()
     conn = get_connection()
     cursor = conn.cursor()
     now_str = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-    cursor.execute('''
+    sql = '''
         INSERT INTO email_logs (user_id, recipient_email, subject, body, status, error_message, timestamp)
         VALUES (?, ?, ?, ?, ?, ?, ?)
-    ''', (user_id.strip().lower(), recipient.strip(), subject, body, status, error_message, now_str))
+    '''
+    if is_pg:
+        sql += " RETURNING id"
+    cursor.execute(sql, (user_id.strip().lower(), recipient.strip(), subject, body, status, error_message, now_str))
+    inserted_row = cursor.fetchone() if is_pg else None
     conn.commit()
-    log_id = cursor.lastrowid
+    log_id = int(inserted_row[0]) if is_pg else cursor.lastrowid
     conn.close()
     return log_id
 
@@ -1321,20 +1432,24 @@ def create_hydration_challenge(
 
     timezone_name = get_user_profile(user_id)["timezone"] or "UTC"
     start_date = datetime.now(ZoneInfo(timezone_name)).date().isoformat()
+    is_pg = _is_postgres()
     conn = get_connection()
     cursor = conn.cursor()
     for _ in range(5):
         invite_code = secrets.token_urlsafe(6).replace("-", "").replace("_", "").upper()
         try:
-            cursor.execute(
-                '''
+            sql = '''
                 INSERT INTO hydration_challenges
                     (name, creator_user_id, invite_code, start_date, duration_days)
                 VALUES (?, ?, ?, ?, ?)
-                ''',
+            '''
+            if is_pg:
+                sql += " RETURNING id"
+            cursor.execute(
+                sql,
                 (clean_name, user_id, invite_code, start_date, duration_days),
             )
-            challenge_id = cursor.lastrowid
+            challenge_id = int(cursor.fetchone()[0]) if is_pg else cursor.lastrowid
             cursor.execute(
                 '''
                 INSERT INTO hydration_challenge_members
@@ -1352,7 +1467,7 @@ def create_hydration_challenge(
                 "start_date": start_date,
                 "duration_days": duration_days,
             }
-        except sqlite3.IntegrityError:
+        except DB_INTEGRITY_ERRORS:
             conn.rollback()
     conn.close()
     raise sqlite3.IntegrityError("Could not create a unique challenge invite code.")

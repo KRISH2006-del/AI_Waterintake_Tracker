@@ -11,3 +11,5 @@ services:
         value: "3.12.8"
       - key: SESSION_SECRET
         generateValue: true
+      - key: DATABASE_URL
+        sync: false
