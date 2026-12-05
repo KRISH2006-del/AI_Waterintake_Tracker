@@ -6,7 +6,7 @@ pandas>=2.0.0
 python-dotenv>=1.0.0
 langchain-core>=0.2.0
 langchain-ollama>=0.1.0
-windows-toasts>=1.4.0
+windows-toasts>=1.4.0; sys_platform == "win32"
 pytest>=8.0.0
 httpx>=0.27.0
 cryptography>=41.0.0
