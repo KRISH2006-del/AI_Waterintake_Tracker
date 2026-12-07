@@ -665,8 +665,8 @@ def get_daily_intake(
     cursor = conn.cursor()
     cursor.execute('''
         SELECT COALESCE(SUM(intake_ml), 0) FROM water_intake
-        WHERE user_id = ? AND (timestamp LIKE ? || '%' OR substr(timestamp, 1, 10) = ?)
-    ''', (user_id, date_str, date_str))
+        WHERE user_id = ? AND CAST(timestamp AS TEXT) LIKE ?
+    ''', (user_id, f"{date_str}%"))
     result = cursor.fetchone()
     conn.close()
     return int(result[0]) if result else 0
